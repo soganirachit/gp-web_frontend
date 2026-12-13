@@ -43,8 +43,33 @@ function customerAppHtmlEnvPlugin(env: Record<string, string>) {
   };
 }
 
-export default defineConfig(({ mode }) => {
+/**
+ * Fail a production build when VITE_API_BASE_URL is missing or relative.
+ *
+ * `.env` is gitignored and untracked, so a fresh clone or a reset deploy
+ * checkout silently loses it. Vite inlines env vars at build time, so the
+ * result is a bundle whose API calls resolve against this site's own origin
+ * (`/api/v1/...`), which nginx answers with 405. Failing here is far cheaper
+ * than shipping it.
+ *
+ * Dev (`command === "serve"`) is exempt on purpose: a relative base plus
+ * VITE_DEV_PROXY_TARGET is the documented local setup.
+ */
+function assertApiBaseUrl(command: string, env: Record<string, string>) {
+  if (command !== "build") return;
+  const value = String(env.VITE_API_BASE_URL ?? "").trim();
+  if (!/^https?:\/\//i.test(value)) {
+    throw new Error(
+      `\n\nVITE_API_BASE_URL must be an absolute http(s) URL for a production build.\n` +
+        `  got:  ${value === "" ? "<unset>" : value}\n` +
+        `  fix:  cp .env.example .env  &&  set VITE_API_BASE_URL=https://<api-host>/api/v1\n`,
+    );
+  }
+}
+
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, configDir, "");
+  assertApiBaseUrl(command, env);
   const proxyTarget = String(env.VITE_DEV_PROXY_TARGET ?? "")
     .trim()
     .replace(/\/+$/, "");
