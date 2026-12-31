@@ -2,43 +2,340 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Custom base styles */
-@layer base {
-  body {
-    @apply bg-[#FFFBEB];
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700&display=swap');
+
+@layer components {
+  .genda-gradient {
+    background: linear-gradient(135deg, #1d4d2a 0%, #2d7a42 100%);
+  }
+  .premium-shadow {
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08);
+  }
+  .float-shadow {
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.14);
   }
 }
 
-/* Custom components */
+:root {
+  /** Tab bar: min-h 52px + py-2.5 + safe area (inside BottomNav) */
+  --gp-bottom-nav-height: 3.875rem;
+  --gp-bottom-nav-offset: calc(
+    var(--gp-bottom-nav-height) + env(safe-area-inset-bottom, 0px)
+  );
+}
+
+/* ── Responsive globals ──────────────────────────────────────────────────── */
+@layer base {
+  /* 1rem = user/browser default (typically 16px); scales with accessibility settings */
+  html {
+    font-size: 100%;
+  }
+
+  /* Prevent horizontal overflow on all Indian phone widths (360px+) */
+  html, body {
+    overflow-x: hidden;
+    max-width: 100vw;
+    width: 100%;
+  }
+
+  /* Ensure box-sizing is consistent across all elements */
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html:focus-within {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
+  body {
+    @apply bg-[#f8f6f1] font-sans antialiased;
+    /* Minimum supported width (360px budget Android) */
+    min-width: 320px;
+    /* Respect safe areas for punch-hole / notch / Dynamic Island phones */
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  /* Prevent text from overflowing narrow containers on small phones */
+  p, span, h1, h2, h3, h4, h5, h6, label {
+    word-break: break-word;
+    overflow-wrap: break-word;
+  }
+
+  /* Smooth scrolling on iOS (prevents the "stutter" on older iPhones) */
+  .overflow-y-auto, .overflow-y-scroll {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@layer utilities {
+  /** Alias for pages that need clearance above fixed bottom nav */
+  .pb-safe-bottom {
+    padding-bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  /** Full-height panel that ends exactly above the global bottom nav */
+  .h-above-bottom-nav {
+    height: calc(100dvh - var(--gp-bottom-nav-offset));
+    height: calc(100vh - var(--gp-bottom-nav-offset));
+  }
+
+  .mb-above-bottom-nav {
+    margin-bottom: var(--gp-bottom-nav-offset);
+  }
+
+  /** Support chat / questions: panel ends flush on bottom nav (no beige strip) */
+  .support-docked-shell {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: var(--gp-bottom-nav-offset);
+    z-index: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background-color: #f8f6f1;
+  }
+
+  .support-composer-dock {
+    flex-shrink: 0;
+    background-color: #fff;
+    border-top: 1px solid #e5e7eb;
+  }
+
+  .support-docked-inner {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+    width: 100%;
+    max-width: 800px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+}
+
+/* ── Custom components ────────────────────────────────────────────────────── */
 @layer components {
   .card-background {
-    @apply bg-[#FFFBEB];
+    @apply bg-[#f8f6f1];
+  }
+
+  /* Full-width safe container — centred, max 480px, respects safe areas */
+  .app-container {
+    width: 100%;
+    max-width: 480px;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+  }
+
+  /**
+   * GP Store — mobile-first (360–420px): one fluid card width for horizontal carousels.
+   * No xs/sm width jumps; avoids layout shift between Pixel models.
+   */
+  .gp-store-card-scroll {
+    @apply flex h-full min-h-0 shrink-0 flex-col self-stretch w-[min(44vw,10.25rem)] xs:w-[10.5rem] snap-start bg-white rounded-2xl overflow-hidden shadow-sm cursor-pointer;
+  }
+
+  .gp-store-card-scroll-inner {
+    @apply flex min-h-0 flex-1 flex-col p-3;
+  }
+
+  .gp-h-scroll-track {
+    @apply flex items-stretch snap-x snap-mandatory overflow-x-auto gap-3 no-scrollbar pb-4 -mx-1 px-1;
+  }
+
+  /** Two-column product grid — equal row heights, 12px (3×4px) gap */
+  .gp-store-grid-2 {
+    @apply grid grid-cols-2 gap-3 items-stretch;
+  }
+
+  /** Primary pill CTA — fixed sizing (no breakpoint variants) + 44px min tap height */
+  .gp-cta-pill-dark {
+    @apply inline-flex min-h-[44px] min-w-0 items-center justify-center rounded-full bg-[#19411F] px-4 py-2 text-sm font-semibold tracking-wide text-white shadow-sm transition-colors hover:bg-[#1e4d1c];
+  }
+
+  /** Text “Explore More” row — tap-friendly, same size on all phone widths */
+  .gp-link-row {
+    @apply inline-flex min-h-[44px] items-center gap-1 px-0 py-1 text-gray-500 text-sm font-medium;
   }
 }
 
-/* Custom utilities */
+/* ── Custom utilities ─────────────────────────────────────────────────────── */
 @layer utilities {
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
-  
+
   .no-scrollbar {
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
-  
+
+  @keyframes gp-address-validation-shake {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    15% {
+      transform: translateX(-7px);
+    }
+    30% {
+      transform: translateX(7px);
+    }
+    45% {
+      transform: translateX(-5px);
+    }
+    60% {
+      transform: translateX(5px);
+    }
+    75% {
+      transform: translateX(-3px);
+    }
+  }
+
+  .gp-address-validation-shake {
+    animation: gp-address-validation-shake 0.45s ease-in-out;
+  }
+
   .line-clamp-1 {
     display: -webkit-box;
     -webkit-line-clamp: 1;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  
+
   .line-clamp-2 {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
+
+  /* Padding that accounts for the bottom safe area (for phones with home indicator) */
+  .pb-safe {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+
+  .mb-safe {
+    margin-bottom: max(0px, env(safe-area-inset-bottom));
+  }
+
+  /* Dense inline controls: allow smaller than default hit area when you set explicit size */
+  .touch-target-compact {
+    min-height: 0 !important;
+    min-width: 0 !important;
+  }
 }
-  
+
+@keyframes bannerFadeIn {
+  from { opacity: 0; transform: scale(1.02); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+/* ── Global keyframes (production-safe, reused) ───────────────────────────── */
+@keyframes gpSpinnerSpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+@keyframes gpPinPulse {
+  0% { transform: translate(-50%, -50%) scale(0.9); opacity: 0.35; }
+  70% { transform: translate(-50%, -50%) scale(1.25); opacity: 0; }
+  100% { transform: translate(-50%, -50%) scale(1.25); opacity: 0; }
+}
+
+/* react-hot-toast: keep dismiss / actions from inheriting oversized min tap boxes */
+.gp-app-toaster button {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Dismiss control — adequate tap target without dominating the bar */
+.gp-app-toaster .gp-toast-dismiss {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: -4px -6px -4px 4px;
+  padding: 10px;
+  border-radius: 9999px;
+  color: inherit;
+  opacity: 0.85;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+.gp-app-toaster .gp-toast-dismiss:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+.gp-app-toaster--daily .gp-toast-dismiss:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+.gp-app-toaster .gp-toast-message-wrap {
+  margin: 4px 0 4px 6px;
+}
+
+@keyframes subscription-card-highlight {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 176, 67, 0.55);
+    transform: scale(1);
+  }
+  35% {
+    box-shadow: 0 0 0 6px rgba(255, 176, 67, 0.25);
+    transform: scale(1.01);
+  }
+  100% {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+    transform: scale(1);
+  }
+}
+
+.animate-subscription-card-highlight {
+  animation: subscription-card-highlight 1.4s ease-out;
+}
+
+/* Google Places dropdown — sit above map overlays, match address search chrome. */
+.pac-container {
+  z-index: 10050;
+  margin-top: 4px;
+  overflow: hidden;
+  border: 1px solid #808080;
+  border-radius: 0.75rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  font-family: inherit;
+}
+.pac-item {
+  cursor: pointer;
+  padding: 0.65rem 0.85rem;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  color: #222222;
+}
+.pac-item:hover,
+.pac-item-selected {
+  background-color: #f8f6f1;
+}
+.pac-item-query {
+  font-size: 0.875rem;
+  color: #222222;
+}
+
+/*
+ * react-hot-toast bottom-center: each toast row is position:absolute; left:0; right:0;
+ * display:flex; justify-content:center — the row must stay full width.
+ * Do NOT set width:fit-content on .gp-app-toaster > div or the bar sticks to the left corner.
+ * Compact pill width comes from AppToaster toastOptions (w-fit / max-w-*), not from these wrappers.
+ */

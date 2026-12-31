@@ -1,8 +1,16 @@
+/**
+ * Legacy location picker (AutocompleteService + custom list). The app router
+ * lazy-loads `Home_page_location.tsx` instead — prefer extending that screen.
+ * Kept for reference / deep links until confirmed unused (rg for imports).
+ */
 import React, { useState, KeyboardEvent, useEffect } from 'react';
 import { GoogleMap, useJsApiLoader, Marker } from '@react-google-maps/api';
 import { MdMyLocation, MdSearch } from 'react-icons/md';
 import { toast } from 'react-hot-toast';
-import { Toaster } from 'react-hot-toast';
+import {
+  LocationFinderSkeleton,
+  MapPanelSkeleton,
+} from '../../components/common/PageSkeletons';
 
 // Google Maps API key from environment variables (Vite syntax)
 const key = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
@@ -200,16 +208,11 @@ const Location: React.FC = () => {
   }
 
   if (!isLoaded) {
-    return (
-      <div className="min-h-screen bg-gray-50 p-4 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-4 border-green-500 border-t-transparent"></div>
-      </div>
-    );
+    return <LocationFinderSkeleton />;
   }
 
   return (
     <>
-      <Toaster position="top-center" />
       <div className="min-h-screen bg-gray-50 p-4">
         <div className="max-w-4xl mx-auto">
           <h1 className="text-2xl font-bold mb-6">Find Your Location</h1>
@@ -222,13 +225,13 @@ const Location: React.FC = () => {
                 value={location}
                 onChange={(e) => handleLocationSearch(e.target.value)}
                 onKeyDown={handleKeyDown}
-                className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-green-500 focus:border-transparent shadow-sm"
+                className="w-full rounded-xl border border-[#808080] bg-white px-4 py-3 pr-20 text-left text-gray-900 shadow-sm placeholder:text-[#808080] focus:border-[#808080] focus:outline-none focus:ring-2"
                 placeholder="Search for your location"
               />
               <button
                 onClick={getCurrentLocation}
                 className="absolute right-12 top-1/2 transform -translate-y-1/2 p-2 hover:bg-gray-100 rounded-full"
-                aria-label="Get current location"
+                aria-label="Locate me"
               >
                 <MdMyLocation className="text-gray-500 text-xl" />
               </button>
@@ -236,7 +239,7 @@ const Location: React.FC = () => {
                 className="absolute right-3 top-1/2 transform -translate-y-1/2 p-2 hover:bg-gray-100 rounded-full"
                 aria-label="Search location"
               >
-                <MdSearch className="text-gray-500 text-xl" />
+                <MdSearch className="text-xl text-[#808080]" />
               </button>
             </div>
 
@@ -277,8 +280,8 @@ const Location: React.FC = () => {
 
           {/* Loading State */}
           {isLoading ? (
-            <div className="h-[400px] bg-gray-100 rounded-lg flex items-center justify-center">
-              <div className="animate-spin rounded-full h-12 w-12 border-4 border-green-500 border-t-transparent"></div>
+            <div className="h-[400px] bg-gray-100 rounded-lg overflow-hidden">
+              <MapPanelSkeleton className="h-full min-h-[400px]" />
             </div>
           ) : error ? (
             <div className="h-[400px] bg-gray-100 rounded-lg flex items-center justify-center text-red-500 p-4 text-center">
@@ -310,10 +313,12 @@ const Location: React.FC = () => {
               </GoogleMap>
               <button
                 onClick={getCurrentLocation}
-                className="absolute top-4 right-4 bg-white p-2 rounded-full shadow-md hover:bg-gray-100"
-                aria-label="Get current location"
+                className="absolute top-4 right-4 flex items-center gap-1.5 bg-white px-3 py-2 rounded-full shadow-md hover:bg-gray-100 text-sm font-medium text-gray-800"
+                aria-label="Locate me"
+                title="Locate me"
               >
-                <MdMyLocation className="text-gray-700 text-xl" />
+                <MdMyLocation className="text-gray-700 text-xl shrink-0" />
+                <span>Locate me</span>
               </button>
             </div>
           )}

@@ -1,33 +1,85 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import {  FaMapMarkerAlt,  FaCheck,  } from 'react-icons/fa';
-import { motion, } from 'framer-motion';
-import { toast } from 'react-hot-toast';
-import { GoogleMap, } from '@react-google-maps/api';
-import { useGoogleMaps } from '../../hooks/useGoogleMaps';
-import { MdLocationOn } from 'react-icons/md';
+import React, { useState, useEffect } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
+import { FaMapMarkerAlt, FaCheck, FaClock, FaBox, FaRupeeSign } from "react-icons/fa";
+import ordercnfSvg from "../../assets/svg/gp_daily svg/ordercnf.svg";
+import paycnfSvg from "../../assets/svg/gp_daily svg/paycnf.svg";
+import clockSvg from "../../assets/svg/gp_daily svg/clock.svg";
+import allsetLogo from "../../assets/All/allset_logo.png";
+import { motion } from "framer-motion";
+import { toast } from "react-hot-toast";
+import { GoogleMap, Marker } from "@react-google-maps/api";
+import { useGoogleMaps } from "../../hooks/useGoogleMaps";
+import { subscriptionService } from "../../services/subscription.service";
+import { customerService } from "@/services/getcustomer.service";
+import { orderService } from "@/services/order.service";
+import RazorpayPayment from "../Payment/Razorpay/RazorpayPayment";
+import { useFeatureTheme } from "../../context/FeatureThemeContext";
+import Spinner from "../common/Spinner";
+import { GpButton } from "../ui/GpButton";
+import { SubscriptionFlowSkeleton } from "../common/PageSkeletons";
+import { formatCartDeliveryAddress } from "../../utils/formatCartDeliveryAddress";
+import { formatDeliveryAddressOrFallback } from "../../utils/formatDeliveryAddress";
+import { formatNextDeliveryDateLine } from "../../utils/subscriptionNextDelivery";
+import { computeFirstSubscriptionDeliveryDateFromWeekdayInts } from "../../utils/subscriptionFirstDeliveryDate";
+import { navigateToGpDailyWalletForRecharge } from "../../utils/gpDailyWalletRechargeRedirect";
+import {
+  getPlainDismissUserMessage,
+  isPaymentModalDismissed,
+} from "../../utils/razorpayCheckoutFailure";
+import {
+  InsufficientWalletModal,
+  type InsufficientWalletDetails,
+} from "../daily/InsufficientWalletModal";
+import {
+  readSelectedDeliveryAddress,
+  writeSelectedDeliveryAddress,
+} from "../../utils/selectedDeliveryAddressStorage";
 
-import { subscriptionService } from '../../services/subscription.service';
+export type SubscriptionConfirmOrderLine = {
+  productName: string;
+  variantName?: string;
+  quantity: number;
+  unitPrice: number;
+  unitLabel?: string;
+  lineSubtotal: number;
+};
 
-import BottomNavigation from '../layout/BottomNav';
+export type SubscriptionConfirmOrderSummary = {
+  lines: SubscriptionConfirmOrderLine[];
+  subtotal: number;
+  deliveryFee: number;
+  couponCode?: string | null;
+  couponDiscount: number;
+  total: number;
+};
 
+function formatConfirmRupee(amount: number): string {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return "0";
+  const rounded = Math.round(n * 100) / 100;
+  return rounded % 1 === 0 ? String(rounded) : rounded.toFixed(2);
+}
 
 interface SubscriptionDetails {
   basePackId: string;
-  type: 'DAILY' | 'ALTERNATE' | 'Daily' | 'Alternate';
+  type: "DAILY" | "CUSTOM" | "Daily" | "custom";
   startDate: string;
+  quantity?: number;
   amount: number;
   packDetails: {
     name: string;
     description: string;
     imageUrl: string;
+    sellingPrice: number;
     contents: Array<{ name: string; quantity: number }>;
   };
   deliveryCount: number;
   walletBalance: number;
-  pricePerPack: number;
+  sellingPrice: number;
   remainingAmount?: number;
   deliveryPattern?: string;
+  selectedDays?: string[];
+  days?: string[];
 }
 
 interface Address {
@@ -67,12 +119,19 @@ interface Address {
 
 interface MapViewProps {
   address: Address | null;
+  themeColor?: string;
 }
 
 interface UserData {
-  name: string;
+  id?: string;
+  customerId?: string;
+  firstName: string;
+  lastName: string;
+  emailAddress: string;
+  phoneNumber: string;
   // add other user fields if needed
 }
+
 
 // interface LocationState {
 //   selectedAddress?: Address;
@@ -89,13 +148,13 @@ interface UserData {
 //   onRecharge
 // }) => (
 //   <AnimatePresence>
-//     <motion.div 
+//     <motion.div
 //       className="fixed inset-0 flex backdrop bg-opacity-50 backdrop-blur-sm items-center justify-center z-50"
 //       initial={{ opacity: 0 }}
 //       animate={{ opacity: 1 }}
 //       exit={{ opacity: 0 }}
 //     >
-//       <motion.div 
+//       <motion.div
 //         className="bg-white rounded-lg p-6 w-[90%] max-w-md m-4"
 //         initial={{ scale: 0.8, opacity: 0 }}
 //         animate={{ scale: 1, opacity: 1 }}
@@ -153,13 +212,13 @@ interface UserData {
 // }) => (
 //   <AnimatePresence>
 //     {isOpen && (
-//       <motion.div 
+//       <motion.div
 //         className="fixed inset-0 flex  bg-opacity-50 backdrop-blur-sm items-center justify-center z-50"
 //         initial={{ opacity: 0 }}
 //         animate={{ opacity: 1 }}
 //         exit={{ opacity: 0 }}
 //       >
-//         <motion.div 
+//         <motion.div
 //           className="bg-white rounded-lg p-6 w-[90%] max-w-md m-4"
 //           initial={{ scale: 0.8, opacity: 0 }}
 //           animate={{ scale: 1, opacity: 1 }}
@@ -208,13 +267,13 @@ interface UserData {
 // }) => (
 //   <AnimatePresence>
 //     {isOpen && (
-//       <motion.div 
+//       <motion.div
 //         className="fixed inset-0 flex  bg-opacity-50 backdrop-blur-sm items-center justify-center z-50"
 //         initial={{ opacity: 0 }}
 //         animate={{ opacity: 1 }}
 //         exit={{ opacity: 0 }}
 //       >
-//         <motion.div 
+//         <motion.div
 //           className="bg-white rounded-lg p-6 w-[90%] max-w-md m-4"
 //           initial={{ scale: 0.8, opacity: 0 }}
 //           animate={{ scale: 1, opacity: 1 }}
@@ -275,52 +334,40 @@ interface UserData {
 //   </AnimatePresence>
 // );
 
+
 const SuccessCheckmark = () => (
-  <motion.div 
-    className="relative w-16 h-16 mx-auto mb-4"
-    initial={{ scale: 0 }}
-    animate={{ scale: 1 }}
-    transition={{ duration: 0.5, type: "spring", bounce: 0.5 }}
+  <motion.div
+    className="relative w-20 h-20 mx-auto mb-4"
+    initial={{ scale: 0, opacity: 0 }}
+    animate={{ scale: 1, opacity: 1 }}
+    transition={{ 
+      type: "spring",
+      stiffness: 260,
+      damping: 20,
+      delay: 0.2 
+    }}
   >
-    <motion.div 
-      className="absolute inset-0 bg-[#E6F7EE] opacity-20 rounded-full"
-      initial={{ scale: 0.8, opacity: 0 }}
-      animate={{ scale: 1.2, opacity: 0.2 }}
-      transition={{ 
-        duration: 1.5,
-        repeat: Infinity,
-        repeatType: "reverse"
+    <img
+      src={allsetLogo}
+      alt="Success"
+      className="w-20 h-20 object-contain select-none"
+      style={{
+        imageRendering: 'auto',
+        WebkitBackfaceVisibility: 'hidden',
+        backfaceVisibility: 'hidden',
+        transform: 'translateZ(0) scale(1)',
       }}
     />
-    <motion.div 
-      className="absolute inset-2 bg-[#E6F7EE] rounded-full flex items-center justify-center"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ delay: 0.3 }}
-    >
-      <motion.div
-        initial={{ scale: 0, rotate: -180 }}
-        animate={{ scale: 1, rotate: 0 }}
-        transition={{ 
-          delay: 0.5,
-          type: "spring",
-          stiffness: 200,
-          damping: 15
-        }}
-      >
-        <FaCheck className="text-2xl text-green-600" />
-      </motion.div>
-    </motion.div>
   </motion.div>
 );
 
-const MapView: React.FC<MapViewProps> = ({ address }) => {
+const MapView: React.FC<MapViewProps> = ({ address, themeColor: _themeColor = "#F15A22" }) => {
   const { isLoaded, loadError } = useGoogleMaps();
 
   if (!isLoaded) {
     return (
       <div className="w-full h-[250px] bg-gray-100 rounded-lg overflow-hidden flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-[#F15A22]"></div>
+        <Spinner size={32} />
       </div>
     );
   }
@@ -335,11 +382,15 @@ const MapView: React.FC<MapViewProps> = ({ address }) => {
 
   // Get coordinates from the address.coordinates field
   let center = { lat: 20.5937, lng: 78.9629 }; // Default to India's center
-  
+  let hasValidCoords = false;
+
   if (address?.coordinates) {
-    const [lat, lng] = address.coordinates.split(',').map(Number);
-    if (!isNaN(lat) && !isNaN(lng)) {
+    const parts = address.coordinates.split(",").map((s) => Number(String(s).trim()));
+    const lat = parts[0];
+    const lng = parts[1];
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
       center = { lat, lng };
+      hasValidCoords = true;
     }
   }
 
@@ -347,11 +398,11 @@ const MapView: React.FC<MapViewProps> = ({ address }) => {
     <div className="w-full h-[250px] rounded-lg overflow-hidden relative">
       <GoogleMap
         mapContainerStyle={{
-          width: '100%',
-          height: '100%'
+          width: "100%",
+          height: "100%",
         }}
         center={center}
-        zoom={16}
+        zoom={hasValidCoords ? 18 : 16}
         options={{
           zoomControl: false,
           streetViewControl: false,
@@ -361,13 +412,11 @@ const MapView: React.FC<MapViewProps> = ({ address }) => {
           scrollwheel: false,
           disableDoubleClickZoom: true,
           disableDefaultUI: true,
-          gestureHandling: 'none',
-          clickableIcons: false
+          gestureHandling: "none",
+          clickableIcons: false,
         }}
       >
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10">
-          <MdLocationOn className="text-[#F15A22] text-4xl drop-shadow-lg" />
-        </div>
+        {hasValidCoords ? <Marker position={center} /> : null}
       </GoogleMap>
       {/* Overlay to prevent any map interactions */}
       <div className="absolute inset-0 bg-transparent" />
@@ -378,46 +427,93 @@ const MapView: React.FC<MapViewProps> = ({ address }) => {
 const ConfirmSubscription: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { feature, theme } = useFeatureTheme();
+  const basePath = feature === 'gpStore' ? '/gp-store' : '/gp-daily';
   // const locationState = location.state as LocationState;
   const [loading, setLoading] = useState(false);
-  const [subscriptionDetails, setSubscriptionDetails] = useState<SubscriptionDetails | null>(null);
+  const [subscriptionDetails, setSubscriptionDetails] =
+    useState<SubscriptionDetails | null>(null);
   const [selectedAddress, setSelectedAddress] = useState<Address | null>(null);
   const [userData, setUserData] = useState<UserData | null>(null);
-  // const [successMessage] = useState('');
-  // const [showSuccessModal, setShowSuccessModal] = useState(false);
-  // const [, setWalletBalance] = useState<number>(0);
-  // const [showRechargeModal, setShowRechargeModal] = useState(false);
-  // const [rechargeDetails, ] = useState<{
-  //   currentBalance: number;
-  //   requiredAmount: number;
-  //   shortfall: number;
-  // } | null>(null);
-  // const [showExistingSubscriptionModal, setShowExistingSubscriptionModal] = useState(false);
+  const [isConfirmed, setIsConfirmed] = useState(false);
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+  const [storeProduct, setStoreProduct] = useState<any>(null);
+  const [storeMetaData, setStoreMetaData] = useState<any>(null);
+  const [confirmedSubscriptionData, setConfirmedSubscriptionData] = useState<any>(null);
+  const [confirmedProductData, setConfirmedProductData] = useState<any>(null);
+  const [insufficientWalletModal, setInsufficientWalletModal] =
+    useState<InsufficientWalletDetails | null>(null);
+
   const [, setStatusModal] = useState<{
     isOpen: boolean;
-    type: 'success' | 'error' | 'loading';
+    type: "success" | "error" | "loading";
     message: string;
   }>({
     isOpen: false,
-    type: 'loading',
-    message: ''
+    type: "loading",
+    message: "",
   });
+  const isStoreProduct = location?.state?.product?.isStore || storeProduct?.isStore;
 
   useEffect(() => {
     const loadData = async () => {
       try {
-        // Get user data from localStorage or your auth service
-        const userDataStr = localStorage.getItem('userData');
-        if (userDataStr) {
-          const parsedUserData = JSON.parse(userDataStr);
-          setUserData(parsedUserData);
+        try {
+          const customers = await customerService.getAllCustomers();
+          if (customers && customers.length > 0) {
+            setUserData(customers[0]);
+          }
+        } catch (err) {
+          console.error("Failed to fetch customer data:", err);
+        }
+
+        // For store products, load from localStorage or location.state
+        if (location?.state?.product?.isStore || localStorage.getItem("pendingStoreProduct")) {
+          const storedProduct = localStorage.getItem("pendingStoreProduct");
+          const storedMetaData = localStorage.getItem("pendingStoreMetaData");
+          
+          if (storedProduct && storedMetaData) {
+            try {
+              setStoreProduct(JSON.parse(storedProduct));
+              setStoreMetaData(JSON.parse(storedMetaData));
+            } catch (e) {
+              console.error("Error parsing stored product data:", e);
+            }
+          } else if (location?.state?.product) {
+            setStoreProduct(location.state.product);
+            setStoreMetaData(location.state.metaData);
+            // Store in localStorage for after Razorpay redirect
+            localStorage.setItem("pendingStoreProduct", JSON.stringify(location.state.product));
+            if (location.state.metaData) {
+              localStorage.setItem("pendingStoreMetaData", JSON.stringify(location.state.metaData));
+            }
+          }
+        }
+
+        // Check if coming from confirmed subscription (from AddressSelection)
+        if (location?.state?.isConfirmed && !location?.state?.isStoreProduct) {
+          // Subscription was confirmed in AddressSelection, show thank you page
+          setIsConfirmed(true);
+          if (location.state.subscription) {
+            setConfirmedSubscriptionData(location.state.subscription);
+          }
+          if (location.state.product) {
+            setConfirmedProductData(location.state.product);
+          }
+          if (location.state.selectedAddress) {
+            setSelectedAddress(location.state.selectedAddress);
+          }
+          if (location.state.subscriptionDetails) {
+            setSubscriptionDetails(location.state.subscriptionDetails);
+          }
+          return; // Don't load other data, just show thank you page
         }
 
         // Get subscription details from multiple sources
-        const details = localStorage.getItem('currentSubscription');
-        const address = localStorage.getItem('selectedDeliveryAddress');
+        const details = localStorage.getItem("currentSubscription");
+        const storedSelectedAddress = readSelectedDeliveryAddress();
         const urlParams = new URLSearchParams(window.location.search);
-        const queryBasePackId = urlParams.get('basePackId');
+        const queryBasePackId = urlParams.get("basePackId");
         const locationState = window.history.state?.usr;
 
         // console.log('Raw data sources:', {
@@ -426,79 +522,95 @@ const ConfirmSubscription: React.FC = () => {
         //   queryBasePackId,
         //   locationState
         // });
-
-        if (!details) {
-          console.error('No subscription details found');
-          toast.error('No subscription details found');
-          navigate('/');
+        if (!details && !isStoreProduct) {
+          console.error("No subscription details found");
+          toast.error("No subscription details found");
+          navigate(basePath);
           return;
         }
 
         try {
-          const parsedDetails = JSON.parse(details);
-          // console.log('Parsed subscription details:', parsedDetails);
-
-          // Build normalized details by combining all sources
+          const parsedDetails = JSON.parse(details || "{}");
           const normalizedDetails: SubscriptionDetails = {
-            basePackId: parsedDetails.basePackId || queryBasePackId || locationState?.basePackId,
-            type: parsedDetails.type || (parsedDetails.deliveryCount === 7 ? 'DAILY' : 'ALTERNATE'),
+            basePackId:
+              parsedDetails.basePackId ||
+              queryBasePackId ||
+              locationState?.basePackId,
+            type:
+              parsedDetails.type ||
+              (parsedDetails.deliveryCount === 7 ? "DAILY" : "CUSTOM"),
             startDate: parsedDetails.startDate,
-            amount: parsedDetails.amount || parsedDetails.pricePerPack,
+            amount: parsedDetails.amount || parsedDetails.sellingPrice,
             packDetails: parsedDetails.packDetails,
             deliveryCount: parsedDetails.deliveryCount || 7,
             walletBalance: parsedDetails.walletBalance || 0,
-            pricePerPack: parsedDetails.pricePerPack,
+            sellingPrice: parsedDetails.sellingPrice,
             remainingAmount: parsedDetails.remainingAmount,
-            deliveryPattern: parsedDetails.type === 'DAILY' ? 'Every day' : 'Alternate days'
+            deliveryPattern:
+              parsedDetails.type === "DAILY" ? "Every day" : "Custom days",
+            // Ensure selectedDays is properly included
+            selectedDays: parsedDetails.selectedDays ||
+              (parsedDetails.type === "CUSTOM" ? [] :
+                ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"])
           };
 
           // console.log('Normalized subscription details:', normalizedDetails);
 
           // Validate required fields
-          if (!normalizedDetails.basePackId) {
-            console.error('Missing basePackId in subscription details:', normalizedDetails);
-            toast.error('Invalid subscription details');
-            navigate('/');
+          if (!normalizedDetails.basePackId && !isStoreProduct) {
+            console.error(
+              "Missing basePackId in subscription details:",
+              normalizedDetails
+            );
+            toast.error("Invalid subscription details");
+            navigate(basePath);
             return;
           }
 
           // Update localStorage with complete normalized details
-          localStorage.setItem('currentSubscription', JSON.stringify(normalizedDetails));
+          localStorage.setItem(
+            "currentSubscription",
+            JSON.stringify(normalizedDetails)
+          );
           setSubscriptionDetails(normalizedDetails);
 
           // Check for address from location state first, then localStorage
-          let addressToUse = locationState?.selectedAddress;
-          
-          if (!addressToUse && address) {
-            try {
-              addressToUse = JSON.parse(address);
-            } catch (e) {
-              console.error('Error parsing address:', e);
-            }
+          let addressToUse = locationState?.selectedAddress || location?.state?.selectedAddress;
+
+          if (!addressToUse && storedSelectedAddress) {
+            addressToUse = storedSelectedAddress;
+          }
+
+          // For store products, also check if address is in location.state
+          if (!addressToUse && isStoreProduct && location?.state?.selectedAddress) {
+            addressToUse = location.state.selectedAddress;
+            // Store in localStorage for after Razorpay redirect
+            writeSelectedDeliveryAddress(addressToUse);
           }
 
           // console.log('Selected address:', addressToUse);
 
-          if (!addressToUse) {
-            navigate('/subscription/confirm', {
+          if (!addressToUse && !isStoreProduct) {
+            navigate(`${basePath}/subscription/confirm`, {
               state: {
-                selectedAddress: address,
+                selectedAddress: storedSelectedAddress,
                 basePackId: normalizedDetails.basePackId,
-                subscriptionData: normalizedDetails
-              }
+                subscriptionData: normalizedDetails,
+              },
             });
             return;
           }
 
-          setSelectedAddress(addressToUse);
-
+          if (addressToUse) {
+            setSelectedAddress(addressToUse);
+          }
         } catch (error) {
-          console.error('Error processing subscription details:', error);
-          navigate('/');
+          console.error("Error processing subscription details:", error);
+          navigate(basePath);
         }
       } catch (error: any) {
-        console.error('Error in loadData:', error);
-        navigate('/');
+        console.error("Error in loadData:", error);
+        navigate(basePath);
       }
     };
 
@@ -506,147 +618,271 @@ const ConfirmSubscription: React.FC = () => {
   }, [navigate, location.state]);
 
   const handleConfirm = async () => {
-    if (!subscriptionDetails || !selectedAddress) {
-      toast.error('Missing subscription details or address');
-      return;
-    }
-
-    // Log the complete state before proceeding
-    console.log('Current state before confirmation:', {
-      subscriptionDetails,
-      selectedAddress,
-      startDate: new Date(subscriptionDetails.startDate)
-    });
-
-    // Validate required fields
-    if (!subscriptionDetails.basePackId) {
-      console.error('Missing basePackId');
-      toast.error('Missing base pack ID');
-      return;
-    }
-
-    if (!subscriptionDetails.type) {
-      console.error('Missing type');
-      toast.error('Missing subscription type');
-      return;
-    }
-
-    try {
-      setLoading(true);
-
-      const startDate = new Date(subscriptionDetails.startDate);
-      
-      // Prepare initiate request data with explicit type conversion
-      const initiateData = {
-        basePackId: String(subscriptionDetails.basePackId),
-        type: subscriptionDetails.type.toUpperCase() as 'DAILY' | 'ALTERNATE',
-        startDate: startDate,
-        days: subscriptionDetails.deliveryCount || 7
-      };
-
-      // Log the exact data being sent
-      console.log('Initiate request data:', {
-        ...initiateData,
-        startDate: initiateData.startDate.toISOString(),
-        rawBasePackId: subscriptionDetails.basePackId,
-        rawType: subscriptionDetails.type
-      });
-
-      // First initiate the subscription
-      const initiateResponse = await subscriptionService.initiateSubscription(initiateData);
-      console.log('Initiate response:', initiateResponse);
-
-      if (!initiateResponse.success) {
-        throw new Error(initiateResponse.message || 'Failed to initiate subscription');
+    if (!isStoreProduct) {
+      if (!subscriptionDetails || !selectedAddress) {
+        toast.error("Missing subscription details or address");
+        return;
+      }
+      // Validate required fields
+      if (!subscriptionDetails.basePackId) {
+        console.error("Missing basePackId");
+        toast.error("Missing base pack ID");
+        return;
       }
 
-      // Format selected days based on subscription type
-      const selectedDays = subscriptionDetails.type.toUpperCase() === 'DAILY' 
-        ? ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY']
-        : ['MONDAY', 'WEDNESDAY', 'FRIDAY', 'SUNDAY'];
+      if (!subscriptionDetails.type) {
+        console.error("Missing type");
+        toast.error("Missing subscription type");
+        return;
+      }
 
-      // Prepare confirm request data
-      const confirmData = {
-        basePackId: subscriptionDetails.basePackId,
-        deliveryAddressId: selectedAddress.id,
-        type: subscriptionDetails.type.toUpperCase() as 'DAILY' | 'ALTERNATE',
-        startDate: startDate,
-        selectedDays: selectedDays
-      };
+      try {
+        setLoading(true);
 
-      // Log the confirm request data
+        const startDate = new Date(subscriptionDetails.startDate);
 
-
-      // Then confirm the subscription
-      const confirmResponse = await subscriptionService.confirmSubscription(confirmData);
-
-
-      if (confirmResponse.success) {
-        const confirmedSubscription = {
-          ...confirmResponse.subscription,
-          deliveryAddress: selectedAddress,
-          confirmedAt: new Date().toISOString(),
-          packDetails: subscriptionDetails.packDetails,
-          type: subscriptionDetails.type,
-          deliveryCount: subscriptionDetails.deliveryCount,
-          pricePerPack: subscriptionDetails.pricePerPack
+        // Prepare initiate request data with explicit type conversion
+        const initiateData = {
+          basePackId: String(subscriptionDetails.basePackId),
+          type: subscriptionDetails.type.toUpperCase() as "DAILY" | "CUSTOM",
+          startDate: startDate,
+          days: subscriptionDetails.deliveryCount || 7,
+          // Include selectedDays for CUSTOM subscriptions
+          ...(subscriptionDetails.type.toUpperCase() === "CUSTOM" && subscriptionDetails.selectedDays && {
+            selectedDays: subscriptionDetails.selectedDays
+          })
         };
 
-        localStorage.setItem('lastConfirmedSubscription', JSON.stringify(confirmedSubscription));
 
+
+        // First initiate the subscription
+        const initiateResponse = await subscriptionService.initiateSubscription(
+          initiateData
+        );
+
+        if (!initiateResponse.success) {
+          throw new Error(
+            initiateResponse.message || "Failed to initiate subscription"
+          );
+        }
+
+        // Format selected days based on subscription type
+        const selectedDays = subscriptionDetails.selectedDays ||
+          (subscriptionDetails.type.toUpperCase() === "DAILY"
+            ? ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
+            : []);
+
+        // Validate custom subscription has delivery days
+        if (subscriptionDetails.type.toUpperCase() === "CUSTOM" && (!selectedDays || selectedDays.length === 0)) {
+          throw new Error("Please select at least one delivery day for custom subscription");
+        }
+
+        const qty =
+          typeof subscriptionDetails.quantity === "number" &&
+          subscriptionDetails.quantity > 0
+            ? Math.floor(subscriptionDetails.quantity)
+            : Math.max(
+                1,
+                parseInt(String(subscriptionDetails.quantity ?? "1"), 10) || 1,
+              );
+        // Prepare confirm request data
+        const confirmData = {
+          basePackId: subscriptionDetails.basePackId,
+          deliveryAddressId: selectedAddress.id,
+          type: subscriptionDetails.type.toUpperCase() as "DAILY" | "CUSTOM",
+          startDate: startDate,
+          selectedDays: selectedDays,
+          quantity: qty,
+        };
+
+        // Log the confirm request data
+        // Then confirm the subscription
+        const confirmResponse = await subscriptionService.confirmSubscription(
+          confirmData
+        );
+        if (confirmResponse.success) {
+          // Store the backend response data
+          setConfirmedSubscriptionData(confirmResponse.subscription);
+          // Handle product from response (it may be in the response object directly)
+          const responseWithProduct = confirmResponse as any;
+          if (responseWithProduct.product) {
+            setConfirmedProductData(responseWithProduct.product);
+          }
+          
+          const confirmedSubscription = {
+            ...confirmResponse.subscription,
+            deliveryAddress: selectedAddress,
+            confirmedAt: new Date().toISOString(),
+            packDetails: subscriptionDetails.packDetails,
+            type: subscriptionDetails.type,
+            deliveryCount: subscriptionDetails.deliveryCount,
+            sellingPrice: subscriptionDetails.sellingPrice,
+            product: responseWithProduct.product,
+          };
+          localStorage.setItem(
+            "lastConfirmedSubscription",
+            JSON.stringify(confirmedSubscription)
+          );
+          setStatusModal({
+            isOpen: true,
+            type: "success",
+            message: "Subscription confirmed successfully!",
+          });
+          toast.success("Subscription confirmed successfully!");
+          setIsConfirmed(true); // <-- Show thank you section
+        } else {
+          throw new Error(
+            confirmResponse.error || "Failed to confirm subscription"
+          );
+        }
+      } catch (error: any) {
+        console.error("Subscription error:", error);
+        // Enhanced error handling with more specific messages
+        const errorMessage =
+          error.message ||
+          "An error occurred while processing your subscription";
+        if (
+          errorMessage.includes("P2002") ||
+          errorMessage.includes("Unique constraint failed") ||
+          errorMessage.includes("deliveryAddressId")
+        ) {
+          toast.error(
+            "You already have an active subscription at this address"
+          );
+          navigate(basePath);
+        } else if (errorMessage.includes("Authentication required")) {
+          toast.error("Please login to continue");
+          navigate(`${basePath}/login`, {
+            state: { returnUrl: `${basePath}/subscription/confirm` },
+          });
+        } else if (errorMessage.toLowerCase().includes("insufficient wallet")) {
+          const totalRequired =
+            Number(subscriptionDetails.sellingPrice || subscriptionDetails.amount) *
+            Number(subscriptionDetails.deliveryCount || 7);
+          const currentBalance = Number(subscriptionDetails.walletBalance) || 0;
+          setInsufficientWalletModal({
+            currentBalance,
+            requiredAmount: totalRequired,
+            shortageAmount: Math.max(0, totalRequired - currentBalance),
+          });
+        } else {
+          console.error("Detailed error:", {
+            message: errorMessage,
+            subscriptionDetails,
+            selectedAddress,
+          });
+          toast.error(errorMessage);
+        }
+      } finally {
+        setLoading(false);
+      }
+    }
+    // For store products, we don't create order here - it will be created after payment
+  };
+
+  const handleStoreProductPayment = async (paymentData: any) => {
+    if (!isStoreProduct || !selectedAddress || !storeProduct || !storeMetaData) {
+      toast.error("Missing order details or address");
+      return;
+    }
+
+    const resolvedCustomerId = userData?.id || userData?.customerId;
+    if (!resolvedCustomerId) {
+      toast.error("Customer information not available. Please refresh the page.");
+      return;
+    }
+
+    const resolvedProductId = storeProduct.id || (storeProduct as any)?.productId;
+    const resolvedQuantity = Number(storeMetaData.quantity);
+    const resolvedDeliveryTime = storeMetaData.deliveryTime || new Date().toISOString();
+
+    const missingFields = {
+      customerId: !resolvedCustomerId && !localStorage.getItem("phoneNumber"),
+      productId: !resolvedProductId,
+      quantity: !resolvedQuantity || Number.isNaN(resolvedQuantity),
+      addressId: !selectedAddress.id,
+      paymentDetailsMissing:
+        !paymentData?.razorpay_payment_id ||
+        !paymentData?.razorpay_order_id ||
+        !paymentData?.razorpay_signature,
+    };
+
+    if (
+      missingFields.customerId ||
+      missingFields.productId ||
+      missingFields.quantity ||
+      missingFields.addressId ||
+      missingFields.paymentDetailsMissing
+    ) {
+      console.error("Missing required order fields (store confirm):", {
+        ...missingFields,
+        addressId: selectedAddress.id,
+        productId: resolvedProductId,
+        quantity: resolvedQuantity,
+      });
+      toast.error("Order information incomplete. Please try again.");
+      return;
+    }
+
+    setIsProcessingPayment(true);
+
+    try {
+      const storeProductPayload = {
+        customerId: resolvedCustomerId,
+        subscriptionId: "",
+        productId: resolvedProductId,
+        quantity: resolvedQuantity,
+        addressId: selectedAddress.id,
+        deliveredBy: "",
+        routeId: "",
+        isStore: storeProduct.isStore ?? true,
+        deliveryTime: resolvedDeliveryTime,
+        paymentDetails: {
+          razorpay_payment_id: paymentData.razorpay_payment_id,
+          razorpay_order_id: paymentData.razorpay_order_id,
+          razorpay_signature: paymentData.razorpay_signature,
+          paymentMethod: "razorpay",
+        }
+      };
+
+      const { success, orderId, paymentId, amount } = await orderService.createStoreOrderWithPayment(storeProductPayload);
+      if (success) {
         setStatusModal({
           isOpen: true,
-          type: 'success',
-          message: 'Subscription confirmed successfully!'
+          type: "success",
+          message: "Order created successfully!",
         });
+        toast.success("Order created successfully!");
+        setIsConfirmed(true);
 
-        toast.success('Subscription confirmed successfully!');
-        setTimeout(() => {
-          navigate('/');
-        }, 2000);
+        // Clear pending store product data from localStorage
+        localStorage.removeItem("pendingStoreProduct");
+        localStorage.removeItem("pendingStoreMetaData");
+
+        // Store order details for reference
+        localStorage.setItem("lastStoreOrder", JSON.stringify({
+          orderId,
+          paymentId,
+          amount,
+          product: storeProduct,
+          address: selectedAddress,
+          deliveryTime: resolvedDeliveryTime,
+          createdAt: new Date().toISOString()
+        }));
       } else {
-        throw new Error(confirmResponse.error || 'Failed to confirm subscription');
+        throw new Error("Failed to create order");
       }
     } catch (error: any) {
-      console.error('Subscription error:', error);
-      
-      // Enhanced error handling with more specific messages
-      const errorMessage = error.message || 'An error occurred while processing your subscription';
-      
-      if (errorMessage.includes('P2002') || 
-          errorMessage.includes('Unique constraint failed') ||
-          errorMessage.includes('deliveryAddressId')) {
-        toast.error('You already have an active subscription at this address');
-        navigate('/');
-      } else if (errorMessage.includes('Authentication required')) {
-        toast.error('Please login to continue');
-        navigate('/login', {
-          state: { returnUrl: '/subscription/confirm' }
-        });
-      } else if (errorMessage.includes('Insufficient wallet balance')) {
-        toast.error('Insufficient wallet balance');
-        navigate('/wallet', {
-          state: {
-            returnUrl: '/subscription/confirm',
-            requiredAmount: subscriptionDetails.amount
-          }
-        });
-      } else {
-        console.error('Detailed error:', {
-          message: errorMessage,
-          subscriptionDetails,
-          selectedAddress
-        });
-        toast.error(errorMessage);
-      }
+      console.error("Error creating order:", error);
+      toast.error(error.message || "Failed to create order. Please try again.");
     } finally {
-      setLoading(false);
+      setIsProcessingPayment(false);
     }
   };
 
   // const handleRecharge = () => {
   //   if (!rechargeDetails) return;
-    
+
   //   // Store pending subscription
   //   localStorage.setItem('pendingSubscription', JSON.stringify({
   //     ...subscriptionDetails,
@@ -670,13 +906,13 @@ const ConfirmSubscription: React.FC = () => {
   // Success Modal Component
   // const SuccessModal = () => (
   //   <AnimatePresence>
-  //     <motion.div 
+  //     <motion.div
   //       className="fixed inset-0 flex  bg-opacity-50 backdrop-blur-sm items-center justify-center z-50"
   //       initial={{ opacity: 0 }}
   //       animate={{ opacity: 1 }}
   //       exit={{ opacity: 0 }}
   //     >
-  //       <motion.div 
+  //       <motion.div
   //         className="bg-white rounded-lg p-6 w-[90%] max-w-md m-4"
   //         initial={{ scale: 0.8, opacity: 0 }}
   //         animate={{ scale: 1, opacity: 1 }}
@@ -687,7 +923,7 @@ const ConfirmSubscription: React.FC = () => {
   //             className="w-20 h-20 rounded-full bg-green-100 flex items-center justify-center mb-4"
   //             initial={{ scale: 0 }}
   //             animate={{ scale: 1 }}
-  //             transition={{ 
+  //             transition={{
   //               type: "spring",
   //               stiffness: 200,
   //               damping: 15,
@@ -703,7 +939,7 @@ const ConfirmSubscription: React.FC = () => {
   //             </motion.div>
   //           </motion.div>
 
-  //           <motion.h2 
+  //           <motion.h2
   //             className="text-2xl font-semibold mb-2 text-center text-green-600"
   //             initial={{ opacity: 0, y: 20 }}
   //             animate={{ opacity: 1, y: 0 }}
@@ -711,14 +947,14 @@ const ConfirmSubscription: React.FC = () => {
   //           >
   //             Subscription Confirmed!
   //           </motion.h2>
-            
-  //           <motion.p 
+
+  //           <motion.p
   //             className="text-gray-600 mb-6 text-center"
   //             initial={{ opacity: 0, y: 20 }}
   //             animate={{ opacity: 1, y: 0 }}
   //             transition={{ delay: 0.6 }}
   //           >
-  //             {subscriptionDetails?.deliveryPattern 
+  //             {subscriptionDetails?.deliveryPattern
   //               ? `Your ${subscriptionDetails.deliveryPattern.toLowerCase()} subscription has been confirmed!`
   //               : 'Your subscription has been confirmed successfully!'}
   //           </motion.p>
@@ -813,126 +1049,403 @@ const ConfirmSubscription: React.FC = () => {
   //     </div>
   //   );
   // };
-
   if (!subscriptionDetails || !selectedAddress) {
-    return (
-      <div className="flex justify-center items-center min-h-screen">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-green-500"></div>
-      </div>
-    );
+    return <SubscriptionFlowSkeleton />;
   }
 
+  const checkoutSub = confirmedSubscriptionData || location?.state?.subscription;
+  const orderSummary = (location?.state as { orderSummary?: SubscriptionConfirmOrderSummary })
+    ?.orderSummary;
+  const checkoutAddr = (checkoutSub?.delivery_address ?? checkoutSub?.address) || null;
+  const checkoutItems: any[] = Array.isArray(checkoutSub?.items) ? checkoutSub.items : [];
+  const deliveryDaysInts: number[] = Array.isArray(checkoutSub?.delivery_days)
+    ? checkoutSub.delivery_days
+    : [];
+  const deliveryDaysDisplay: string[] = Array.isArray(checkoutSub?.delivery_days_display)
+    ? checkoutSub.delivery_days_display
+    : [];
+  const fee = orderSummary
+    ? Number(orderSummary.deliveryFee) || 0
+    : Number(checkoutSub?.delivery_fee ?? 0) || 0;
+  const itemsTotal = orderSummary
+    ? Number(orderSummary.subtotal) || 0
+    : checkoutItems.reduce((sum, it) => {
+        const lineSubtotal = Number(it?.subtotal);
+        if (Number.isFinite(lineSubtotal) && lineSubtotal > 0) return sum + lineSubtotal;
+        const qty = Number(it?.quantity ?? 1);
+        const unit = Number(it?.unit_price ?? 0);
+        return sum + qty * unit;
+      }, 0);
+  const couponDiscount = Math.max(
+    0,
+    Number(
+      orderSummary?.couponDiscount ??
+        (location?.state as { couponDiscount?: number })?.couponDiscount ??
+        checkoutSub?.coupon_discount ??
+        0,
+    ) || 0,
+  );
+  const couponCode =
+    orderSummary?.couponCode ??
+    (location?.state as { couponCode?: string })?.couponCode ??
+    checkoutSub?.coupon_code ??
+    null;
+  const grandTotal = orderSummary
+    ? Math.max(0, Number(orderSummary.total) || 0)
+    : Math.max(0, itemsTotal + fee - couponDiscount);
+
+  const displayLines: SubscriptionConfirmOrderLine[] = orderSummary?.lines?.length
+    ? orderSummary.lines
+    : checkoutItems.map((it) => {
+        const qty = Number(it?.quantity ?? 1);
+        const unitPrice = Number(it?.unit_price ?? 0);
+        const lineSubtotal = Number(it?.subtotal);
+        const productName = String(it?.product?.name ?? "Pack");
+        const variantName =
+          it?.variant_name != null && String(it.variant_name).trim()
+            ? String(it.variant_name).trim()
+            : undefined;
+        return {
+          productName,
+          variantName,
+          quantity: qty,
+          unitPrice,
+          unitLabel: String(it?.product?.unit ?? "Pack"),
+          lineSubtotal:
+            Number.isFinite(lineSubtotal) && lineSubtotal > 0
+              ? lineSubtotal
+              : qty * unitPrice,
+        };
+      });
+
+  const nextDeliveryDisplayLine =
+    deliveryDaysInts.length > 0
+      ? formatNextDeliveryDateLine(
+          computeFirstSubscriptionDeliveryDateFromWeekdayInts(deliveryDaysInts),
+        )
+      : null;
+
   return (
-    <div className="min-h-screen bg-[#FFFBEB] relative max-w-[800px] mx-auto">
-      {/* Main Content Card */}
-      <div className="bg-[#FFFBEB] mx-4 rounded-xl pb-24">
-        {/* Header Section */}
-        <div className="pt-8 pb-6 mt-[90px] text-center">
-          <SuccessCheckmark />
-          <motion.h1 
-            className="text-2xl font-semibold mb-2"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.8 }}
-          >
-            Thank you, {userData?.name || 'User'}!
-          </motion.h1>
-          <motion.p 
-            className="text-gray-600 text-sm leading-relaxed"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 1 }}
-          >
-            Your subscription has been confirmed. Get<br />
-            ready for fresh flowers every morning.
-          </motion.p>
-        </div>
-
-        {/* Delivery Address Section */}
-        <motion.div 
-          className="bg-white rounded-lg mx-4 p-4 mb-4"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.2 }}
-        >
-          <h2 className="text-[15px] font-medium mb-3">Delivering to</h2>
-          <div className="flex items-start gap-3">
-            <FaMapMarkerAlt className="text-gray-400 mt-1" />
-            <p className="text-gray-600 text-sm leading-relaxed">
-              {selectedAddress?.street}
-              {selectedAddress?.area && `${selectedAddress.area}, `}
-              {selectedAddress?.city}
-            </p>
-          </div>
-          {/* Map View */}
-          <div className="mt-4 overflow-hidden rounded-lg">
-            <MapView address={selectedAddress} />
-          </div>
-        </motion.div>
-
-        {/* Subscription Details Section */}
-        <motion.div 
-          className="bg-white rounded-lg mx-4 p-4"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.4 }}
-        >
-          <h2 className="text-[15px] font-medium mb-4">Your Subscription</h2>
-          <div className="space-y-4">
-            <div className="flex justify-between items-center">
-              <span className="text-gray-600 text-sm">Pack</span>
-              <span className="text-gray-800 text-sm">{subscriptionDetails?.packDetails?.name}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-gray-600 text-sm">Frequency</span>
-              <span className="text-gray-800 text-sm">
-                {subscriptionDetails?.type === 'DAILY' ? 'Daily • Mon-Sat' : 'Alternate Days'}
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-gray-600 text-sm">First Delivery</span>
-              <span className="text-gray-800 text-sm">
-                {new Date(subscriptionDetails?.startDate || '').toLocaleDateString('en-US', {
-                  weekday: 'short',
-                  hour: 'numeric',
-                  minute: 'numeric',
-                  hour12: true
-                })}
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-gray-600 text-sm">Price</span>
-              <span className="text-gray-800 text-sm">₹{subscriptionDetails?.pricePerPack}/Pack</span>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Action Buttons */}
-        <div className="mt-[90px] pb-[72px]">
+    <div className="min-h-screen bg-[#f8f6f1] flex justify-center items-center px-4 pb-nav-bottom">
+      <div className="bg-[#f8f6f1] w-full max-w-[800px] rounded-xl">
+        {/* Show confirm buttons if not confirmed */}
+        {!isConfirmed && (
           <div className="px-4 pt-4">
-            <button 
-              onClick={handleConfirm}
-              disabled={loading}
-              className="w-full bg-[#F15A22] text-white py-3.5 rounded-full text-[15px] font-medium mb-3 hover:bg-[#E04D15] transition-colors disabled:opacity-50"
-            >
-              {loading ? 'Confirming...' : 'Confirm Subscription'}
-            </button>
-            <button 
-              onClick={() => navigate('/')}
-              className="w-full text-[#015D3A] text-[15px] mt-3 font-medium hover:opacity-80 transition-opacity"
-            >
-              Back to Home
-            </button>
+            {isStoreProduct ? (
+              <>
+                <RazorpayPayment
+                  amount={(storeProduct?.sellingPrice || 0) * (storeMetaData?.quantity || 1)}
+                  purpose="store_product_payment"
+                  onSuccess={handleStoreProductPayment}
+                  onError={(error) => {
+                    if (isPaymentModalDismissed(error)) {
+                      toast.error(getPlainDismissUserMessage());
+                      return;
+                    }
+                    toast.error(error.message || "Payment failed. Please try again.");
+                  }}
+                  className="w-full bg-[#F15A22] text-white py-3.5 rounded-full text-[15px] font-medium mb-3 hover:bg-[#E04D15] transition-colors disabled:opacity-50"
+                  buttonText={
+                    isProcessingPayment ? "Processing..." : "Pay & Confirm Order"
+                  }
+                  disabled={isProcessingPayment}
+                />
+                <button
+                  onClick={() => navigate(basePath)}
+                  className="w-full text-[#015D3A] text-[15px] mt-3 font-medium hover:opacity-80 transition-opacity"
+                >
+                  Back to Home
+                </button>
+              </>
+            ) : (
+              <>
+                <GpButton
+                  fullWidth
+                  className="mb-3 rounded-full text-[15px]"
+                  onClick={() => void handleConfirm()}
+                  loading={loading}
+                  loadingLabel="Confirming…"
+                  disabled={loading}
+                  style={{
+                    backgroundColor: theme.colors.primary,
+                    color: feature === "gpDaily" ? "#111827" : "#ffffff",
+                  }}
+                >
+                  Confirm Subscription
+                </GpButton>
+                <button
+                  onClick={() => navigate(basePath)}
+                  className="w-full text-[#015D3A] text-[15px] mt-3 font-medium hover:opacity-80 transition-opacity"
+                >
+                  Back to Home
+                </button>
+              </>
+            )}
           </div>
-        </div>
+        )}
 
-        {/* Bottom Navigation */}
-        <div className='mb-10 md:mb-10'>
-          <BottomNavigation />
-        </div>
+        {/* Show thank you + details if confirmed */}
+        {isConfirmed && !isStoreProduct && (
+          <>
+            <div className="pt-8 pb-4 text-center">
+              <SuccessCheckmark />
+              <motion.h1
+                className="text-3xl font-bold text-gray-900 mb-2"
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.5 }}
+              >
+                Thank you
+              </motion.h1>
+              <motion.p
+                className="text-gray-900 text-base"
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.7 }}
+              >
+                Your daily flower subscription is confirmed.
+              </motion.p>
+            </div>
+
+            {/* Subscription Details Card */}
+            <motion.div
+              className="bg-white rounded-xl mx-4 p-4 mb-4 shadow-sm"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.9 }}
+            >
+              {/* Address Section */}
+              <div className="mb-4">
+                <div className="flex items-start gap-3 mb-3">
+                  <FaMapMarkerAlt className="text-gray-600 mt-1 flex-shrink-0 text-lg" />
+                  <p className="text-gray-900 text-sm leading-relaxed">
+                    {checkoutAddr
+                      ? checkoutAddr.address_line1 || checkoutAddr.address_line2
+                        ? formatDeliveryAddressOrFallback(
+                            checkoutAddr as Record<string, unknown>
+                          )
+                        : formatCartDeliveryAddress({
+                            houseNo: checkoutAddr.houseNo,
+                            streetName: checkoutAddr.streetName,
+                            area: checkoutAddr.area || checkoutAddr.landmark,
+                            city: checkoutAddr.city,
+                            state: checkoutAddr.state,
+                            pincode: checkoutAddr.pincode,
+                          })
+                      : selectedAddress
+                        ? formatCartDeliveryAddress({
+                            streetName: selectedAddress.street,
+                            area: selectedAddress.area,
+                            city: selectedAddress.city,
+                            state: selectedAddress.state,
+                            pincode: selectedAddress.pincode,
+                          })
+                        : "Address not available"}
+                  </p>
+                </div>
+                <div className="mt-3 overflow-hidden -mx-4">
+                  <MapView
+                    address={
+                      selectedAddress ||
+                      (checkoutAddr
+                        ? {
+                            id: String(checkoutAddr.id ?? ''),
+                            street: String(checkoutAddr.address_line2 ?? checkoutAddr.streetName ?? ''),
+                            area: String(checkoutAddr.landmark ?? checkoutAddr.area ?? ''),
+                            city: String(checkoutAddr.city ?? ''),
+                            state: String(checkoutAddr.state ?? ''),
+                            pincode: String(checkoutAddr.pincode ?? ''),
+                            coordinates: `${checkoutAddr.latitude ?? ''},${checkoutAddr.longitude ?? ''}`,
+                          }
+                        : null)
+                    }
+                    themeColor={theme.colors.primary}
+                  />
+                </div>
+              </div>
+
+              {/* Delivery Time */}
+              <div className="flex items-start gap-3 mb-4">
+              <img src={clockSvg} alt="Clock" className="w-6 h-6 opacity-80" />
+                <p className="text-gray-900 text-sm">
+                  {nextDeliveryDisplayLine ?? "Next delivery date unavailable"}
+                </p>
+              </div>
+
+              {/* Selected Days */}
+              <div className="mb-4">
+                <div className="grid grid-cols-7 gap-1.5 w-full">
+                  {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => {
+                    // Map display names to API format (3-letter abbreviations)
+                    const dayToApiFormat: { [key: string]: string } = {
+                      'Mon': 'MON',
+                      'Tue': 'TUE',
+                      'Wed': 'WED',
+                      'Thu': 'THU',
+                      'Fri': 'FRI',
+                      'Sat': 'SAT',
+                      'Sun': 'SUN'
+                    };
+                    
+                    // Also map to full names for backward compatibility
+                    const dayToFullName: { [key: string]: string } = {
+                      'Mon': 'MONDAY',
+                      'Tue': 'TUESDAY',
+                      'Wed': 'WEDNESDAY',
+                      'Thu': 'THURSDAY',
+                      'Fri': 'FRIDAY',
+                      'Sat': 'SATURDAY',
+                      'Sun': 'SUNDAY'
+                    };
+                    
+                    const dayAbbrev = dayToApiFormat[day]; // "MON", "TUE", etc.
+                    const dayFull = dayToFullName[day]; // "MONDAY", "TUESDAY", etc.
+                    
+                    // Check if day is in deliveryDays array from API response
+                    // Handle both confirmedSubscriptionData and subscription from location.state
+                    const subscriptionData = checkoutSub;
+                    const deliveryPreference =
+                      typeof subscriptionData?.deliveryPreference === 'string'
+                        ? subscriptionData.deliveryPreference
+                        : null;
+                    
+                    // Day is selected if:
+                    // 1. deliveryPreference is 'DAILY' (all days selected), OR
+                    // 2. The day is in the deliveryDays array (check both 3-letter abbrev and full name)
+                    let isSelected = false;
+                    if (deliveryPreference === 'DAILY') {
+                      isSelected = true;
+                    } else if (deliveryDaysInts.length > 0) {
+                      const mapShortToInt: Record<string, number> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+                      isSelected = deliveryDaysInts.includes(mapShortToInt[day]);
+                    } else if (deliveryDaysDisplay.length > 0) {
+                      // Fallback: display list
+                      isSelected = deliveryDaysDisplay.some((d) => String(d).toLowerCase().startsWith(day.toLowerCase()));
+                    }
+                    
+                    return (
+                      <button
+                        key={day}
+                        className={`py-2 rounded-2xl text-sm font-semibold transition-colors ${
+                          isSelected
+                            ? 'text-black'
+                            : 'bg-gray-100 text-gray-700 border-2 border-gray-300'
+                        }`}
+                        style={isSelected ? { backgroundColor: theme.colors.primary } : {}}
+                        disabled
+                      >
+                        {day}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Items */}
+              <div className="space-y-2 mb-4">
+                {displayLines.map((line, idx) => {
+                  const unitLabel = line.unitLabel || "Pack";
+                  const label = line.variantName
+                    ? `${line.productName} (${line.variantName})`
+                    : line.productName;
+                  return (
+                    <div
+                      key={`${label}-${idx}`}
+                      className="flex items-start justify-between gap-3"
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-2">
+                        <img
+                          src={ordercnfSvg}
+                          alt=""
+                          className="mt-0.5 h-5 w-5 shrink-0 opacity-80"
+                          aria-hidden
+                        />
+                        <span className="min-w-0 text-xs font-medium leading-snug text-gray-900 line-clamp-2">
+                          {label} x {line.quantity}
+                        </span>
+                      </div>
+                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-gray-900">
+                        ₹{formatConfirmRupee(line.unitPrice)}/{unitLabel}
+                      </span>
+                    </div>
+                  );
+                })}
+                <div className="flex items-center justify-between pt-2 border-t">
+                  <span className="text-gray-600 text-sm">Delivery fee</span>
+                  <span className="text-gray-900 text-sm font-medium">₹{formatConfirmRupee(fee)}</span>
+                </div>
+                {couponDiscount > 0 ? (
+                  <div className="flex items-center justify-between pt-2">
+                    <span className="text-gray-600 text-sm">
+                      Promo{couponCode ? ` (${couponCode})` : ""}
+                    </span>
+                    <span className="text-sm font-medium text-green-700">
+                      -₹{formatConfirmRupee(couponDiscount)}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Total Amount */}
+              <div className="flex items-center justify-between border-t pt-4">
+                <div className="flex items-center gap-3">
+                  <img src={paycnfSvg} alt="Payment" className="w-6 h-6 opacity-80" />
+                  <span className="text-gray-900 text-sm font-medium">Total Amount</span>
+                </div>
+                <span className="text-gray-900 text-lg font-medium">
+                  ₹{formatConfirmRupee(grandTotal)}
+                </span>
+              </div>
+            </motion.div>
+
+            {/* Explore more packs */}
+            <motion.div
+              className="px-4 mb-4"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 1.3 }}
+            >
+              <button
+                onClick={() => navigate(`${basePath}/explore-more`)}
+                className="w-full text-grey-900 py-3.5 rounded-xl text-sm font-semibold hover:opacity-90 transition-opacity"
+                style={{ backgroundColor: theme.colors.primary }}
+              >
+                Explore More Packs
+              </button>
+            </motion.div>
+
+            {/* Customer Care Info */}
+            {/* <motion.p
+              className="text-center text-gray-600 text-xs mb-24"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 1.5 }}
+            >
+              Our customer care is available 24/7
+            </motion.p> */}
+
+          </>
+        )}
       </div>
+
+      <InsufficientWalletModal
+        open={insufficientWalletModal != null}
+        details={insufficientWalletModal}
+        onClose={() => setInsufficientWalletModal(null)}
+        onRecharge={() => {
+          const details = insufficientWalletModal;
+          setInsufficientWalletModal(null);
+          if (!details) return;
+          navigateToGpDailyWalletForRecharge(navigate, basePath, {
+            shortageAmount: details.shortageAmount,
+            currentBalance: details.currentBalance,
+            totalRequired: details.requiredAmount,
+            returnUrl: `${basePath}/subscription/confirm`,
+          });
+        }}
+      />
     </div>
   );
 };
 
-export default ConfirmSubscription; 
+export default ConfirmSubscription;

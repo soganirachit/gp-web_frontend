@@ -1,5 +1,6 @@
-import axios, { AxiosError } from 'axios';
-import { getApiUrl } from '../config/api.config';
+import { AxiosError } from "axios";
+import api from "./api";
+import { getApiUrl } from "../config/api.config";
 
 const API_URL = `${getApiUrl()}/basepacks`;
 
@@ -7,9 +8,8 @@ export interface BasePack {
   id: string;
   name: string;
   description: string;
-  imageUrl?: string;
-  sellingPricePerPackDaily: number;
-  sellingPricePerPackAlternate: number;
+  imagesUrl?: string;
+  sellingPrice: number;
   type: string;
   contents: Array<{
     id: string;
@@ -19,38 +19,27 @@ export interface BasePack {
 }
 
 class BasePackService {
-  // private getHeaders() {
-  //   const token = localStorage.getItem('token');
-  //   if (!token) {
-  //     throw new Error('Authentication required');
-  //   }
-  //   return {
-  //     Authorization: token,
-  //     'Content-Type': 'application/json',
-  //   };
-  // }
-
   async getAllBasePacks(): Promise<BasePack[]> {
     try {
-      const response = await axios.get(API_URL);
+      const response = await api.get(API_URL);
       return response.data;
     } catch (error: unknown) {
       if (error instanceof Error || error instanceof AxiosError) {
         throw error;
       }
-      throw new Error('An unknown error occurred');
+      throw new Error("An unknown error occurred");
     }
   }
 
-  async getBasePackById(id: string): Promise<BasePack> {
+  async getProductById(id: string): Promise<BasePack> {
     try {
-      const response = await axios.get(`${API_URL}/${id}`);
+      const response = await api.get(`${API_URL}/${id}`);
       return response.data;
     } catch (error: unknown) {
       if (error instanceof Error || error instanceof AxiosError) {
         throw error;
       }
-      throw new Error('An unknown error occurred');
+      throw new Error("An unknown error occurred");
     }
   }
 }

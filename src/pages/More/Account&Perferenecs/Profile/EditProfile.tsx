@@ -1,246 +1,227 @@
-import React, { useState, useRef, } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  FaCamera,
-  FaUser
-} from 'react-icons/fa';
-
-import walletImage from '../../../../assets/icon/Wallet.png'; 
-import profileImage from '../../../../assets/icon/Profile.png';
-import { IoArrowBack } from 'react-icons/io5';
+import { FaCamera } from 'react-icons/fa';
+import { customerService } from '@/services/getcustomer.service';
+import { editCustomerService } from '@/services/editcustomer.service';
+import { useFeatureTheme } from '../../../../context/FeatureThemeContext';
+import { formatPhoneForDisplay } from '@/utils/phoneDisplay';
+import { resolveMediaUrl } from '@/utils/resolveMediaUrl';
+import { UniformPageHeader } from '../../../../components/layout/UniformPageHeader';
+import { toast } from 'react-hot-toast';
 
 interface UserDetails {
   name: string;
   email: string;
   phone: string;
-  dob: string;
-  language: string;
-  profileImage: string | null;
 }
 
+const MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
 const Profile: React.FC = () => {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  
-  // User details state
+  const previewUrlRef = useRef<string | null>(null);
+  const { theme, feature } = useFeatureTheme();
+  const basePath = feature === 'gpStore' ? '/gp-store' : '/gp-daily';
+
   const [userDetails, setUserDetails] = useState<UserDetails>({
     name: '',
     email: '',
     phone: '',
-    dob: '',
-    language: 'English',
-    profileImage: null
   });
+  const [profileImageUrl, setProfileImageUrl] = useState<string | null>(null);
+  const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
 
-  // useEffect(() => {
-  //   // Fetch user details from auth service
-  //   const fetchUserDetails = async () => {
-  //     try {
-  //       const user = await authService.getCurrentUser();
-  //       if (user) {
-  //         setUserDetails({
-  //           name: user.name || '',
-  //           email: user.email || '',
-  //           phone: user.phone || '',
-  //           dob: user.dob || '',
-  //           language: user.language || 'English',
-  //           profileImage: user.profileImage || null
-  //         });
-  //       }
-  //     } catch (error) {
-  //       console.error('Error fetching user details:', error);
-  //     }
-  //   };
-  //   fetchUserDetails();
-  // }, []);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // // Handle profile image upload
-  // const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-  //   const file = e.target.files?.[0];
-  //   if (file) {
-  //     try {
-  //       const formData = new FormData();
-  //       formData.append('image', file);
-  //       const response = await authService.updateProfileImage(formData);
-  //       setUserDetails(prev => ({
-  //         ...prev,
-  //         profileImage: response.profileImage
-  //       }));
-  //     } catch (error) {
-  //       console.error('Error uploading image:', error);
-  //     }
-  //   }
-  // };
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+    };
+  }, []);
 
-  // // Handle save changes
-  // const handleSaveChanges = async () => {
-  //   try {
-  //     await authService.updateProfile(userDetails);
-  //     // Show success message or handle navigation
-  //   } catch (error) {
-  //     console.error('Error updating profile:', error);
-  //   }
-  // };
+  useEffect(() => {
+    const fetchCustomer = async () => {
+      try {
+        const user = await customerService.getCurrentUser();
+        setUserDetails({
+          name: [user.first_name, user.last_name].filter(Boolean).join(' ') || user.full_name || '',
+          email: user.email || '',
+          phone: formatPhoneForDisplay(user.phone),
+        });
+        setProfileImageUrl(user.profile_image ? resolveMediaUrl(user.profile_image) : null);
+      } catch (err) {
+        console.error('Failed to fetch customer:', err);
+      }
+    };
+    void fetchCustomer();
+  }, []);
 
+  const handleImageSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
 
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      toast.error('Use a JPEG, PNG, WebP, or GIF image.');
+      return;
+    }
+    if (file.size > MAX_PROFILE_IMAGE_BYTES) {
+      toast.error('Profile image must be 5 MB or smaller.');
+      return;
+    }
 
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    const nextPreview = URL.createObjectURL(file);
+    previewUrlRef.current = nextPreview;
+    setImagePreviewUrl(nextPreview);
+    setSelectedImageFile(file);
+    setError(null);
+  };
 
-  // Address handlers
+  const handleSaveChanges = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [firstName, ...rest] = userDetails.name.trim().split(/\s+/);
+      const lastName = rest.join(' ');
+      const updated = await editCustomerService.editCustomer({
+        firstName: firstName || '',
+        lastName: lastName || '',
+        emailAddress: userDetails.email,
+        profileImage: selectedImageFile,
+      });
+      if (updated.profileImageUrl) {
+        setProfileImageUrl(resolveMediaUrl(updated.profileImageUrl));
+      }
+      setSelectedImageFile(null);
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+      setImagePreviewUrl(null);
+      toast.success('Profile updated');
+      navigate(`${basePath}/account`);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to update profile.';
+      setError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-
-
-  // Get current location
+  const displayImageSrc = imagePreviewUrl || profileImageUrl;
 
   return (
-    <div className="bg-[#FFFBEB] min-h-screen">
+    <div className="bg-[#f8f6f1] min-h-screen">
       <div className="max-w-[800px] mx-auto">
-        {/* Header */}
-        <div className="p-4 md:p-6 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button onClick={() => navigate(-1)} className="hover:bg-gray-100 rounded-full p-2 transition-colors">
-              <IoArrowBack className="text-xl md:text-2xl" />
-            </button>
-            <h1 className="text-xl md:text-2xl font-medium">Edit Profile</h1>
-          </div>
-          <div className="flex items-center gap-4">
-            <img 
-              src={walletImage} 
-              alt="Wallet" 
-              className="w-10 h-10 md:w-10 md:h-10" 
-              onClick={() => navigate('/wallet')}
-            />
-            <img 
-              src={profileImage} 
-              alt="Profile" 
-              className="w-6 h-6 md:w-8 md:h-8" 
-              onClick={() => navigate('/account')}
-            />
-          </div>
-        </div>
+        <UniformPageHeader
+          title="Edit Profile"
+          onBack={() => navigate(`${basePath}/account`)}
+          padYClassName="pt-4 pb-4"
+        />
 
-        {/* Profile Image */}
-        <div className="flex justify-center mt-6 md:mt-8">
+        <div className="flex justify-center mt-6">
           <div className="relative">
-            <div className="w-24 h-24 md:w-32 md:h-32 bg-pink-100 rounded-full flex items-center justify-center overflow-hidden">
-              {userDetails.profileImage ? (
-                <img 
-                  src={userDetails.profileImage} 
-                  alt="Profile" 
-                  className="w-full h-full object-cover"
+            <div className="relative h-24 w-24 overflow-hidden rounded-full bg-[#f8f6f1]">
+              {displayImageSrc ? (
+                <img
+                  src={displayImageSrc}
+                  alt="Profile"
+                  className="h-full w-full object-cover"
                 />
               ) : (
-                <button onClick={() => fileInputRef.current?.click()} className="w-16 h-16 md:w-20 md:h-20 flex items-center justify-center">
-                  <FaUser className="text-gray-500 w-16 h-16 md:w-20 md:h-20 text-pink-500" />
-                </button>
+                <>
+                  <img
+                    src={theme.assets.profileBackground}
+                    alt=""
+                    className="absolute inset-0 h-full w-full object-cover"
+                    aria-hidden
+                  />
+                  <img
+                    src={theme.assets.profileLogo}
+                    alt=""
+                    className="absolute inset-0 m-auto h-12 w-12 object-contain"
+                    aria-hidden
+                  />
+                </>
               )}
             </div>
-            <button 
-              className="absolute bottom-0 right-0 bg-white text-gray-700  p-1.5 md:p-2 rounded-full shadow-md"
+            <button
+              type="button"
+              className="absolute -bottom-1 -right-1 z-20 rounded-full bg-white p-2 text-gray-700 shadow-md"
               onClick={() => fileInputRef.current?.click()}
+              aria-label="Upload profile photo"
             >
-              <FaCamera className="text-sm md:text-base" />
+              <FaCamera className="text-sm" />
             </button>
             <input
               type="file"
               ref={fileInputRef}
               className="hidden"
-              accept="image/*"
-         
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              onChange={handleImageSelect}
             />
           </div>
         </div>
 
-        {/* Personal Information */}
-        <div className="bg-white rounded-lg shadow-sm p-6 md:p-8 mt-6 mx-4 md:mx-8">
-          <h2 className="text-lg md:text-xl font-medium mb-4 md:mb-6">Personal Information</h2>
-          <div className="space-y-4 md:space-y-6">
+        <div className="mx-4 mt-6 rounded-xl bg-white p-6 shadow-sm">
+          <div className="space-y-5">
             <div>
-              <label className="text-sm md:text-base text-gray-600">Full Name</label>
+              <label className="mb-2 block text-sm font-medium text-gray-700">Full Name</label>
               <input
                 type="text"
                 value={userDetails.name}
-                onChange={(e) => setUserDetails(prev => ({...prev, name: e.target.value}))}
-                className="w-full p-2 md:p-3 border-b-2 border-gray-300 text-base md:text-lg focus:outline-none"
+                onChange={(e) => setUserDetails((prev) => ({ ...prev, name: e.target.value }))}
+                placeholder="Maya Sharma"
+                className="w-full rounded-lg bg-gray-100 p-3 text-base focus:outline-none focus:ring-2 focus:ring-orange-200"
               />
             </div>
             <div>
-              <label className="text-sm md:text-base text-gray-600">Email Address</label>
+              <label className="mb-2 block text-sm font-medium text-gray-700">Email Address</label>
               <input
                 type="email"
                 value={userDetails.email}
-                onChange={(e) => setUserDetails(prev => ({...prev, email: e.target.value}))}
-                className="w-full p-2 md:p-3 border-b-2 border-gray-300 text-base md:text-lg focus:outline-none"
+                onChange={(e) => setUserDetails((prev) => ({ ...prev, email: e.target.value }))}
+                placeholder="maya@example.com"
+                className="w-full rounded-lg bg-gray-100 p-3 text-base focus:outline-none focus:ring-2 focus:ring-orange-200"
               />
             </div>
             <div>
-              <label className="text-sm md:text-base text-gray-600">Phone Number</label>
+              <label className="mb-2 block text-sm font-medium text-gray-700">Phone Number</label>
               <input
                 type="tel"
                 value={userDetails.phone}
-                onChange={(e) => setUserDetails(prev => ({...prev, phone: e.target.value}))}
-                className="w-full p-2 md:p-3 border-b-2 border-gray-300 text-base md:text-lg focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="text-sm md:text-base text-gray-600">Date of Birth</label>
-              <input
-                type="date"
-                value={userDetails.dob}
-                onChange={(e) => setUserDetails(prev => ({...prev, dob: e.target.value}))}
-                className="w-full p-2 md:p-3 border-b-2 border-gray-300 text-base md:text-lg focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="text-sm md:text-base text-gray-600">Language Preference</label>
-              <select
-                value={userDetails.language}
-                onChange={(e) => setUserDetails(prev => ({...prev, language: e.target.value}))}
-                className="w-full p-2 md:p-3 border-b-2 border-gray-300 text-base md:text-lg focus:outline-none"
-              >
-                <option>English</option>
-                <option>हिंदी</option>
-                <option>ગુજરાતી</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Change Password */}
-        <div className="bg-white rounded-lg shadow-sm p-6 md:p-8 mt-6 mx-4 md:mx-8">
-          <h2 className="text-lg md:text-xl font-medium mb-4 md:mb-6">Change Password</h2>
-          <div className="space-y-4 md:space-y-6">
-            <div>
-              <label className="text-sm md:text-base text-gray-600">Current Password</label>
-              <input
-                type="password"
-                className="w-full p-2 md:p-3 border-b-2 border-gray-300 text-base md:text-lg focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="text-sm md:text-base text-gray-600">New Password</label>
-              <input
-                type="password"
-                className="w-full p-2 md:p-3 border-b-2 border-gray-300 text-base md:text-lg focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="text-sm md:text-base text-gray-600">Confirm New Password</label>
-              <input
-                type="password"
-                className="w-full p-2 md:p-3 border-b-2 border-gray-300 text-base md:text-lg focus:outline-none"
+                disabled
+                autoComplete="tel"
+                title="Phone number cannot be changed"
+                placeholder="+91 00000 00000"
+                className="w-full cursor-not-allowed rounded-lg border border-gray-200/80 bg-gray-200/90 p-3 text-base text-gray-600 focus:outline-none focus:ring-0"
               />
             </div>
           </div>
         </div>
 
-        {/* Save Changes Button */}
-        <div className="p-4 md:p-8">
-          <button 
-          
-            className="w-full bg-orange-500 text-white py-3 md:py-4 rounded-3xl font-medium text-base md:text-lg hover:bg-orange-600 transition-colors"
+        <div className="px-4 mt-6 pb-layout-pb">
+          {error && <p className="mb-4 text-center text-red-500">{error}</p>}
+          <button
+            type="button"
+            onClick={() => void handleSaveChanges()}
+            className="w-full rounded-xl py-3.5 text-base font-semibold text-white transition-colors disabled:opacity-60"
+            style={{ backgroundColor: theme.colors.primary }}
+            disabled={loading}
           >
-            Save Changes
+            {loading ? 'Saving...' : 'Save Changes'}
           </button>
         </div>
       </div>

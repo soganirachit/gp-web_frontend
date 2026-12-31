@@ -1,15 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
-import {  FaStar, FaArrowLeft,FaArrowRight } from 'react-icons/fa';
+import { FaStar, FaArrowLeft, FaArrowRight } from 'react-icons/fa';
 import Slider from 'react-slick';
-import 'slick-carousel/slick/slick.css'; 
+import 'slick-carousel/slick/slick.css';
 import 'slick-carousel/slick/slick-theme.css';
 import logo from '../assets/All/logo.png'
 import Banner1 from '../assets/Banner/Banner1.png'
 import Banner2 from '../assets/Banner/Banner1.png'
 import Banner3 from '../assets/Banner/Banner1.png'
-import StoryImage from '../assets/Banner/Story.png'
+const StoryImage = '/story.png';
 import { useNavigate } from 'react-router-dom';
-import { productService } from '../services/product.service';
+import { productService, PRODUCT_AVAILABILITY_DAILY } from '../services/product.service';
 import Delivered from '../assets/icon/Frame.png'
 import Emplooyes from '../assets/icon/Employees.png'
 import Truck from '../assets/icon/Truck.png'
@@ -17,17 +17,18 @@ import searchImage from '../assets/icon/Search.png'
 import Eco from '../assets/icon/Eco.png'
 import wallet from '../assets/icon/Wallet.png'
 import Profile from '../assets/icon/Profile.png'
-import BottomNav from '../components/layout/BottomNav';
-import Spinner from '../components/common/Spinner';
+import { UnsubscribedHomeSkeleton } from '../components/common/PageSkeletons';
+import { HorizontalScrollSection } from '../components/common/HorizontalScrollSection';
 
 
 interface Product {
   id: string;
+  slug?: string;
   name: string;
   description: string;
   imageUrl?: string;
   sellingPrice: number;
-  type: string;
+  type?: string;
   allowedSubscriptionType: string;
   tags: string[];
   weight?: number;
@@ -41,15 +42,22 @@ function Unsubscribed_User_Home() {
   const sliderRef = useRef<Slider | null>(null);
 
   const handleProductClick = (item: Product) => {
-    navigate(`/product/${item.id}`);
+    const pathSlug = item.slug ?? item.id;
+    navigate(`/gp-daily/product/${encodeURIComponent(String(pathSlug))}`);
+  };
+
+  const handlePageClick = () => {
+    navigate('/home');
   };
 
   useEffect(() => {
     const fetchProducts = async () => {
       try {
         setIsLoadingProducts(true);
-        const data = await productService.getAllProducts();
-        setProducts(data);
+        const data = await productService.getAllProducts({
+          availabilityType: PRODUCT_AVAILABILITY_DAILY,
+        });
+        setProducts(data as Product[]);
       } catch (error) {
         console.error('Error fetching products:', error);
       } finally {
@@ -68,27 +76,31 @@ function Unsubscribed_User_Home() {
     slidesToScroll: 1
   };
 
+  if (isLoadingProducts) {
+    return <UnsubscribedHomeSkeleton />;
+  }
+
   return (
-    <div className="bg-[#FFFBEB] min-h-screen">
-      <div className="max-w-[800px] mx-auto">
+    <div className="bg-[#f8f6f1] min-h-screen cursor-pointer overflow-x-clip" onClick={handlePageClick}>
+      <div className="mx-auto w-full max-w-[min(800px,100vw)] pb-safe-bottom">
         {/* Header */}
-        <div className="flex items-center justify-between p-4 md:p-6">
+        {/* <div className="flex items-center justify-between p-4 md:p-6">
           <img src={logo} alt="Logo" className="h-16 md:h-20" />
           <div className="flex items-center gap-4 md:gap-6">
           <img 
               src={searchImage} 
               alt="search" 
               className="w-6 h-6 sm:w-8 sm:h-8 md:w-8 md:h-8 mb-1 sm:mb-4 md:mb-4" 
-              onClick={() => navigate('/search')}
+              onClick={(e) => { e.stopPropagation(); navigate('/home'); }}
             />
-            <button onClick={() => navigate('/wallet')} className="w-12 h-12 mb-2 md:w-14 md:h-14">
+            <button onClick={() => navigate('/gp-daily/wallet')} className="w-12 h-12 mb-2 md:w-14 md:h-14" aria-label="Wallet">
               <img src={wallet} alt="Wallet" className="w-full h-full" />
             </button>
-            <button onClick={() => navigate('/Account')} className="w-8 h-8 mb-2 md:w-10 md:h-10">
+            <button onClick={() => navigate('/gp-daily/account')} className="w-8 h-8 mb-2 md:w-10 md:h-10" aria-label="Account">
               <img src={Profile} alt="Profile" className="w-full h-full" />
             </button>
           </div>
-        </div>
+        </div> */}
 
         {/* Slider Gallery */}
         <div className="px-4 md:px-6">
@@ -128,13 +140,13 @@ function Unsubscribed_User_Home() {
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-2xl md:text-3xl font-semibold">We're Loved!</h2>
             <div className="flex items-center gap-4">
-              <button 
+              <button
                 onClick={() => sliderRef?.current?.slickPrev()}
                 className="bg-[#F3F4F6] text-black rounded-full h-8 w-8 md:h-10 md:w-10 flex items-center justify-center hover:bg-gray-200 transition-colors active:bg-gray-300"
               >
                 <FaArrowLeft className="text-sm md:text-base" />
               </button>
-              <button 
+              <button
                 onClick={() => sliderRef?.current?.slickNext()}
                 className="bg-[#F3F4F6] text-black rounded-full h-8 w-8 md:h-10 md:w-10 flex items-center justify-center hover:bg-gray-200 transition-colors active:bg-gray-300"
               >
@@ -143,8 +155,8 @@ function Unsubscribed_User_Home() {
             </div>
           </div>
 
-          <Slider ref={sliderRef} {...sliderSettings} dots={false} arrows={false} 
-            slidesToShow={window.innerWidth >= 768 ? 2 : 1.2} 
+          <Slider ref={sliderRef} {...sliderSettings} dots={false} arrows={false}
+            slidesToShow={window.innerWidth >= 768 ? 2 : 1.2}
             infinite={false}
             responsive={[
               {
@@ -280,32 +292,28 @@ function Unsubscribed_User_Home() {
           <div className="mt-8">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-xl md:text-2xl font-semibold text-gray-800">Flowers</h2>
-              <button className="text-green-600 text-sm md:text-base font-medium" onClick={() => navigate('/products?category=flowers')}>
+              <button className="text-green-600 text-sm md:text-base font-medium" onClick={() => navigate('/gp-store/products?category=flowers')}>
                 View All
               </button>
             </div>
-            {isLoadingProducts ? (
-              <div className="flex justify-center items-center h-40">
-                <Spinner size={400} />
-              </div>
-            ) : products.filter(item => item.type === 'FLOWERS').length === 0 ? (
+            {products.filter(item => item.type === 'FLOWERS').length === 0 ? (
               <div className="text-center py-8 text-gray-500">
                 No flowers available at the moment
               </div>
             ) : (
-              <div className="flex overflow-x-auto gap-4 no-scrollbar pb-4">
+              <HorizontalScrollSection trackClassName="flex snap-x snap-mandatory overflow-x-auto gap-3 xs:gap-4 no-scrollbar pb-4 -mx-1 px-1">
                 {products
                   .filter(item => item.type === 'FLOWERS' && item.isAvailable)
                   .map(item => (
                     <div
                       key={item.id}
-                      className="flex-shrink-0 w-[160px] md:w-[200px] h-[280px] md:h-[320px] bg-white rounded-3xl shadow-sm overflow-hidden cursor-pointer"
+                      className="flex-shrink-0 w-[min(42vw,10rem)] xs:w-[160px] md:w-[200px] min-h-[260px] md:min-h-[320px] snap-start bg-white rounded-3xl shadow-sm overflow-hidden cursor-pointer"
                       onClick={() => handleProductClick(item)}
                     >
                       <div className="p-3">
-                        <div className="bg-[#FFFBEB] rounded-2xl overflow-hidden aspect-square">
-                          <img 
-                            src={item.imageUrl || 'https://via.placeholder.com/160'} 
+                        <div className="bg-[#f8f6f1] rounded-2xl overflow-hidden aspect-square">
+                          <img
+                            src={item.imageUrl || '/placeholder.svg'}
                             alt={item.name}
                             className="w-full h-full object-cover"
                           />
@@ -313,7 +321,7 @@ function Unsubscribed_User_Home() {
                         <div className="pt-3 pb-2 px-1 space-y-2">
                           <h3 className="text-[16px] font-semibold text-gray-900 truncate">{item.name}</h3>
                           <p className="text-[14px] text-gray-500 truncate">{item.description}</p>
-                          <p className="text-pink-600 text-[16px] font-bold">₹{item.sellingPrice}/Day</p>
+                          <p className="text-pink-600 text-[16px] font-bold">₹{item.sellingPrice}</p>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -327,7 +335,7 @@ function Unsubscribed_User_Home() {
                       </div>
                     </div>
                   ))}
-              </div>
+              </HorizontalScrollSection>
             )}
           </div>
 
@@ -335,32 +343,28 @@ function Unsubscribed_User_Home() {
           <div className="mt-8 mb-8">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-xl md:text-2xl font-semibold text-gray-800">Leaves</h2>
-              <button className="text-green-600 text-sm md:text-base font-medium" onClick={() => navigate('/products?category=leaves')}>
+              <button className="text-green-600 text-sm md:text-base font-medium" onClick={() => navigate('/gp-store/products?category=leaves')}>
                 View All
               </button>
             </div>
-            {isLoadingProducts ? (
-              <div className="flex justify-center items-center h-40">
-                <Spinner size={400} />
-              </div>
-            ) : products.filter(item => item.type === 'LEAVES').length === 0 ? (
+            {products.filter(item => item.type === 'LEAVES').length === 0 ? (
               <div className="text-center py-8 text-gray-500">
                 No leaves available at the moment
               </div>
             ) : (
-              <div className="flex overflow-x-auto gap-4 no-scrollbar pb-4">
+              <HorizontalScrollSection trackClassName="flex snap-x snap-mandatory overflow-x-auto gap-3 xs:gap-4 no-scrollbar pb-4 -mx-1 px-1">
                 {products
                   .filter(item => item.type === 'LEAVES' && item.isAvailable)
                   .map(item => (
                     <div
                       key={item.id}
-                      className="flex-shrink-0 w-[160px] md:w-[200px] h-[280px] md:h-[320px] bg-white rounded-3xl shadow-sm overflow-hidden cursor-pointer"
+                      className="flex-shrink-0 w-[min(42vw,10rem)] xs:w-[160px] md:w-[200px] min-h-[260px] md:min-h-[320px] snap-start bg-white rounded-3xl shadow-sm overflow-hidden cursor-pointer"
                       onClick={() => handleProductClick(item)}
                     >
                       <div className="p-3">
-                        <div className="bg-[#FFFBEB] rounded-2xl overflow-hidden aspect-square">
-                          <img 
-                            src={item.imageUrl || 'https://via.placeholder.com/160'} 
+                        <div className="bg-[#f8f6f1] rounded-2xl overflow-hidden aspect-square">
+                          <img
+                            src={item.imageUrl || '/placeholder.svg'}
                             alt={item.name}
                             className="w-full h-full object-cover"
                           />
@@ -368,7 +372,7 @@ function Unsubscribed_User_Home() {
                         <div className="pt-3 pb-2 px-1 space-y-2">
                           <h3 className="text-[16px] font-semibold text-gray-900 truncate">{item.name}</h3>
                           <p className="text-[14px] text-gray-500 truncate">{item.description}</p>
-                          <p className="text-pink-600 text-[16px] font-bold">₹{item.sellingPrice}/Day</p>
+                          <p className="text-pink-600 text-[16px] font-bold">₹{item.sellingPrice}</p>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -382,7 +386,7 @@ function Unsubscribed_User_Home() {
                       </div>
                     </div>
                   ))}
-              </div>
+              </HorizontalScrollSection>
             )}
           </div>
         </div>
@@ -402,11 +406,6 @@ function Unsubscribed_User_Home() {
         </div>
       </div>
 
-      {/* Navigation Bar - Hide on desktop */}
-     <div className='fixed overflow:hidden md:hidden'>
-        <BottomNav  />
-     </div>
-    
     </div>
   );
 }

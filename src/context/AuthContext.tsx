@@ -1,62 +1,75 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { storeService } from '../services/store.service';
+import { resetLocationSession } from '../utils/locationSession';
 
 interface AuthContextType {
   isLoggedIn: boolean;
   phoneNumber: string | null;
   checkLoginStatus: () => boolean;
-  login: (token: string, phone: string) => void;
-  logout: () => void;
+  login: (phone: string) => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    // Initialize state from localStorage on first load
-    const token = localStorage.getItem('token');
-    const phone = localStorage.getItem('phoneNumber');
-    return !!(token && phone);
+    return !!localStorage.getItem('access_token');
   });
   const [phoneNumber, setPhoneNumber] = useState<string | null>(() => {
-    // Initialize phone from localStorage on first load
     return localStorage.getItem('phoneNumber');
   });
 
   useEffect(() => {
-    // Check login status whenever the component mounts or localStorage changes
     const handleStorageChange = () => {
       checkLoginStatus();
     };
 
+    // Listen for tokenRemoved event (fired when session expires)
+    const handleTokenRemoved = () => {
+      checkLoginStatus();
+    };
+
     window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('tokenRemoved', handleTokenRemoved);
     checkLoginStatus(); // Initial check
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('tokenRemoved', handleTokenRemoved);
     };
   }, []);
 
   const checkLoginStatus = () => {
-    const token = localStorage.getItem('token');
+    const token = localStorage.getItem('access_token');
     const phone = localStorage.getItem('phoneNumber');
-    const isValid = !!(token && phone);
+    const isValid = !!token;
     setIsLoggedIn(isValid);
     setPhoneNumber(phone);
     return isValid;
   };
 
-  const login = (token: string, phone: string) => {
-    localStorage.setItem('token', token);
+  const login = (phone: string) => {
     localStorage.setItem('phoneNumber', phone);
     setIsLoggedIn(true);
     setPhoneNumber(phone);
+
+    storeService.clearTemporaryStoreId();
+    resetLocationSession();
   };
 
-  const logout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('phoneNumber');
+  const logout = async () => {
+    const { authService } = await import('../services/auth.service');
+    const result = await authService.logout();
+
     setIsLoggedIn(false);
     setPhoneNumber(null);
+    resetLocationSession();
+    storeService.clearGuestBrowseAddress();
+
+    if (!result.success) {
+      console.warn('Logout API call had issues, but local logout completed:', result.message);
+    }
   };
 
   return (
@@ -74,4 +87,4 @@ export const useAuth = () => {
   return context;
 };
 
-export default AuthContext; 
+export default AuthContext;

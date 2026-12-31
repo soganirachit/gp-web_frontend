@@ -1,39 +1,46 @@
-import axios from 'axios';
+import api from './api';
+import { getApiUrl } from '../config/api.config';
 
-// Add a fallback value for the API base URL with the correct port
-export const API_BASE_URL = process.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
+const getFaqApiUrl = () => {
+  const baseUrl = getApiUrl();
+  if (baseUrl.includes('/api/v1')) {
+    return `${baseUrl}/support/faqs`;
+  }
+  return `${baseUrl}/api/v1/support/faqs`;
+};
+
+const API_URL = getFaqApiUrl();
 
 export interface FAQ {
-  id: string;
+  id: number;
   question: string;
   answer: string;
-  toBeDisplayed: 'VISIBLE' | 'HIDDEN';
-  createdAt: string;
-  updatedAt: string;
+  category: string;
+  category_display: string;
+  sort_order: number;
+}
+
+export interface FAQResponse {
+  success: boolean;
+  message: string;
+  data: FAQ[];
 }
 
 class FAQService {
   async getAllFaqs(): Promise<FAQ[]> {
     try {
-      const response = await axios.get(`${API_BASE_URL}/faq`);
-      // Check if response.data is an array, if not, return an empty array
-      return Array.isArray(response.data) ? response.data : [];
-    } catch (error) {
-      console.error('Error fetching FAQs:', error);
-      // Return empty array on error to prevent further errors
-      return [];
-    }
-  }
+      const response = await api.get<FAQResponse>(API_URL);
 
-  async getFaqById(id: string): Promise<FAQ | null> {
-    try {
-      const response = await axios.get(`${API_BASE_URL}/faq/${id}`);
-      return response.data;
-    } catch (error) {
-      console.error(`Error fetching FAQ with ID ${id}:`, error);
-      return null;
+      if (response.data.success && response.data.data) {
+        return response.data.data;
+      }
+
+      return [];
+    } catch (error: any) {
+      console.error('Error fetching FAQs:', error);
+      return [];
     }
   }
 }
 
-export const faqService = new FAQService(); 
+export const faqService = new FAQService();

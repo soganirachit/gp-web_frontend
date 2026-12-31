@@ -1,61 +1,201 @@
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import searchImage from '../../assets/icon/Search.png'
-import { basePackService } from '../../services/basepack.service';
-import type { BasePack } from '../../services/basepack.service';
-import { productService } from '../../services/product.service';
-import type { Product } from '../../services/product.service';
-import walletImage from '../../assets/icon/Wallet.png'; 
-import profileImage from '../../assets/icon/Profile.png';
-import { IoArrowBack } from 'react-icons/io5';
-import Spinner from '../common/Spinner';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
+import { IoSwapVerticalOutline } from "react-icons/io5";
+import { FaChevronRight } from "react-icons/fa";
+import { SEO } from "../SEO";
+import {
+  productService,
+  type Category,
+  getDiscoveryEffectivePrice,
+  getDiscoveryBasePrice,
+  showStrikeBaseOnDiscoveryCard,
+  resolveProductImageUrl,
+  availabilityTypeForChannel,
+  mapGpDailyCatalogRowToProduct,
+  type ProductAvailabilityChannel,
+} from "../../services/product.service";
+import { storeService } from "../../services/store.service";
+import { getApiUrl } from "../../config/api.config";
+import { formatProductTitleCase } from "../../lib/formatProductTitleCase";
+import { ProductImageTag } from "../common/ProductImageTag";
+import { ProductBrowseSkeleton } from "../common/PageSkeletons";
+import { SearchBar } from "../common/SearchBar";
+import scooterIcon from "../../assets/svg/gp_daily svg/scooter.svg";
+import { UniformPageHeader } from "../layout/UniformPageHeader";
+import { HorizontalScrollSection } from "../common/HorizontalScrollSection";
+import { resolveGpDailyCatalogStoreId } from "../../utils/gpDailyCatalogStore";
+import { CATALOG_PRODUCTS_REFRESH_EVENT } from "../../utils/productUnavailableAtStore";
 
-// Import product images
+function dailySortByToApiOrdering(sortType: string): string | undefined {
+  switch (sortType) {
+    case "Price":
+      return "current_price";
+    case "New":
+      return "-created_at";
+    default:
+      return undefined;
+  }
+}
 
-
-
-
-// interface CartItem {
-//   id: string;
-//   name: string;
-//   price: number;
-//   quantity: number;
-//   image: string;
-//   description?: string;
-//   category?: string;
-// }
-
-// const CART_STORAGE_KEY = 'gendaphool_cart';
-
-const ProductPage: React.FC = () => {
+const ProductBrowsePage: React.FC = () => {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('Puja Flowers');
-  const [basePacks, setBasePacks] = useState<BasePack[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [sortBy, setSortBy] = useState('Price');
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const categorySlug = useMemo(() => searchParams.get("category"), [searchParams]);
+  const availabilityChannel: ProductAvailabilityChannel = "daily";
+  const stateCategoryName = useMemo(
+    () => (location.state as { categoryName?: string } | null)?.categoryName,
+    [location.state],
+  );
+
+  const [products, setProducts] = useState<any[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [sortBy, setSortBy] = useState("Price");
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingCategories, setIsLoadingCategories] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isSortDropdownOpen, setIsSortDropdownOpen] = useState(false);
+  const [categoryName, setCategoryName] = useState("All Products");
+  const [nextProductPageUrl, setNextProductPageUrl] = useState<string | null>(null);
+  const [loadingMoreProducts, setLoadingMoreProducts] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [catalogRefreshEpoch, setCatalogRefreshEpoch] = useState(0);
 
-  const isBasePack = (item: Product | BasePack): item is BasePack => 
-    'sellingPricePerPackDaily' in item;
+  const basePath = "/gp-daily";
 
-  const sortProducts = (items: (Product | BasePack)[], sortType: string) => {
+  useEffect(() => {
+    const onCatalogRefresh = () => setCatalogRefreshEpoch((e) => e + 1);
+    window.addEventListener(CATALOG_PRODUCTS_REFRESH_EVENT, onCatalogRefresh);
+    return () =>
+      window.removeEventListener(CATALOG_PRODUCTS_REFRESH_EVENT, onCatalogRefresh);
+  }, []);
+
+  useEffect(() => {
+    const fetchCategories = async () => {
+      try {
+        setIsLoadingCategories(true);
+        const catalogSid = await resolveGpDailyCatalogStoreId();
+        let fetched = await productService.getCategories(
+          catalogSid || undefined,
+          availabilityTypeForChannel(availabilityChannel),
+        );
+        if (!fetched.length && availabilityChannel === "daily") {
+          fetched = await productService.getCategories(catalogSid || undefined, "store");
+        }
+        const active = fetched
+          .filter((c) => c.is_active)
+          .sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
+        setCategories(active);
+      } catch (e) {
+        console.error("Error fetching categories:", e);
+        setCategories([]);
+      } finally {
+        setIsLoadingCategories(false);
+      }
+    };
+    fetchCategories();
+  }, [availabilityChannel]);
+
+  useEffect(() => {
+    const run = async () => {
+      try {
+        setIsLoading(true);
+        setError(null);
+        setNextProductPageUrl(null);
+
+        if (!localStorage.getItem("phoneNumber")) {
+          const existing = storeService.getTemporaryStoreId();
+          if (!existing) {
+            try {
+              await storeService.getStoreFromLocation();
+            } catch (e) {
+              console.error(e);
+            }
+          }
+        }
+
+        const catalogSid = await resolveGpDailyCatalogStoreId();
+        const storeId = catalogSid ?? undefined;
+
+        if (stateCategoryName) {
+          setCategoryName(stateCategoryName);
+        } else if (categorySlug === "puja" || categorySlug === "pujaflowers") {
+          setCategoryName("Puja Flowers");
+        } else if (categorySlug === "exotic") {
+          setCategoryName("Exotic Flowers");
+        } else if (categorySlug) {
+          const formatted = categorySlug
+            .split("-")
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join(" ");
+          setCategoryName(formatted);
+        } else {
+          setCategoryName("All Products");
+        }
+
+        const ordering = dailySortByToApiOrdering(sortBy);
+
+        const apiCategorySlug =
+          categorySlug === "pujaflowers" ? "puja" : categorySlug || undefined;
+
+        const { products: firstBatch, nextUrl } =
+          await productService.getStoreProductListFirstPage({
+            categorySlug: apiCategorySlug,
+            ordering,
+            storeId,
+            availabilityType: availabilityTypeForChannel(availabilityChannel),
+          });
+
+        let mapped = (firstBatch || []).filter(
+          (p: any) => p?.is_active !== false && p?.isActive !== false,
+        );
+        if (availabilityChannel === "daily") {
+          mapped = mapped.map((p: any) =>
+            mapGpDailyCatalogRowToProduct(p as Record<string, unknown>),
+          );
+          if (categorySlug === "puja" || categorySlug === "pujaflowers") {
+            mapped = mapped.filter((p) => p.category?.toUpperCase() === "PUJA");
+          } else if (categorySlug === "exotic") {
+            mapped = mapped.filter((p) => p.category?.toUpperCase() === "EXOTIC");
+          }
+        }
+
+        setProducts(mapped);
+        setNextProductPageUrl(nextUrl);
+      } catch (e) {
+        console.error(e);
+        setError("Failed to load products");
+        setProducts([]);
+        setNextProductPageUrl(null);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    run();
+  }, [categorySlug, stateCategoryName, sortBy, availabilityChannel, catalogRefreshEpoch]);
+
+  useEffect(() => {
+    if (!categorySlug || stateCategoryName) return;
+    const cat = categories.find((c) => c.slug === categorySlug);
+    if (cat?.name) setCategoryName(cat.name);
+  }, [categories, categorySlug, stateCategoryName]);
+
+  const sortProducts = (items: any[], sortType: string) => {
     return [...items].sort((a, b) => {
       switch (sortType) {
-        case 'Price': {
-          const priceA = isBasePack(a) ? a.sellingPricePerPackDaily : a.sellingPrice;
-          const priceB = isBasePack(b) ? b.sellingPricePerPackDaily : b.sellingPrice;
-          return priceA - priceB;
+        case "Price": {
+          return getDiscoveryEffectivePrice(a) - getDiscoveryEffectivePrice(b);
         }
-        case 'Popularity':
-          // You can add popularity logic here if you have a popularity field
+        case "Popularity":
           return 0;
-        case 'New':
-          // Sort by creation date if available, otherwise by ID
-          return b.id.localeCompare(a.id);
-        case 'Special':
-          // You can add special sorting logic here
+        case "New": {
+          const idA = a.id?.toString() || "";
+          const idB = b.id?.toString() || "";
+          return idB.localeCompare(idA);
+        }
+        case "Special":
           return 0;
         default:
           return 0;
@@ -63,336 +203,431 @@ const ProductPage: React.FC = () => {
     });
   };
 
-  const getItemPrice = (item: Product | BasePack): number => {
-    return isBasePack(item) ? item.sellingPricePerPackDaily : item.sellingPrice;
+  const handleProductClick = (product: any) => {
+    const pathSlug = product?.slug ?? product?.id;
+    if (pathSlug == null || pathSlug === "") return;
+    const productBase = "/gp-daily/product";
+    navigate(`${productBase}/${encodeURIComponent(String(pathSlug))}`, {
+      state: { product },
+    });
   };
+
+  const updateBrowseSearchParams = (patch: (next: URLSearchParams) => void) => {
+    const next = new URLSearchParams(searchParams);
+    patch(next);
+    setSearchParams(next);
+  };
+
+  const handleCategoryClick = (slug: string | null) => {
+    updateBrowseSearchParams((next) => {
+      if (slug) next.set("category", slug);
+      else next.delete("category");
+    });
+  };
+
+  const loadNextProductPageRef = useRef<() => void>(() => {});
+  const loadingMoreRef = useRef(false);
+  const loadNextProductPage = useCallback(() => {
+    void (async () => {
+      const url = nextProductPageUrl;
+      if (!url || loadingMoreRef.current) return;
+      loadingMoreRef.current = true;
+      setLoadingMoreProducts(true);
+      try {
+        const { products: batch, nextUrl } =
+          await productService.getStoreProductListNextPage(url);
+        let mapped = (batch || []).filter(
+          (p: any) => p?.is_active !== false && p?.isActive !== false,
+        );
+        if (availabilityChannel === "daily") {
+          mapped = mapped.map((p: any) =>
+            mapGpDailyCatalogRowToProduct(p as Record<string, unknown>),
+          );
+          if (categorySlug === "puja" || categorySlug === "pujaflowers") {
+            mapped = mapped.filter((p) => p.category?.toUpperCase() === "PUJA");
+          } else if (categorySlug === "exotic") {
+            mapped = mapped.filter((p) => p.category?.toUpperCase() === "EXOTIC");
+          }
+        }
+        setProducts((prev) => [...prev, ...mapped]);
+        setNextProductPageUrl(nextUrl);
+      } catch (e) {
+        console.error(e);
+      } finally {
+        loadingMoreRef.current = false;
+        setLoadingMoreProducts(false);
+      }
+    })();
+  }, [nextProductPageUrl, categorySlug, availabilityChannel]);
+
+  loadNextProductPageRef.current = loadNextProductPage;
+
+  const sortedProducts = sortProducts(products, sortBy);
+  const filteredProducts =
+    searchQuery.trim() === ""
+      ? sortedProducts
+      : sortedProducts.filter((item) => {
+          const q = searchQuery.toLowerCase();
+          const name = String(item.name ?? "").toLowerCase();
+          const desc = String(item.description ?? item.short_description ?? "").toLowerCase();
+          return name.includes(q) || desc.includes(q);
+        });
+  const visibleProducts = filteredProducts;
+  const hasMoreFromApi = Boolean(nextProductPageUrl);
+
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setIsLoading(true);
-        setError(null);
-        const [packs, prods] = await Promise.all([
-          basePackService.getAllBasePacks(),
-          productService.getAllProducts()
-        ]);
-        setBasePacks(packs);
-        setProducts(prods);
-      } catch (error) {
-        console.error('Error fetching data:', error);
-        setError('Failed to load products');
-      } finally {
-        setIsLoading(false);
-      }
-    };
+    if (!hasMoreFromApi) return;
+    const el = loadMoreSentinelRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const ob = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) loadNextProductPageRef.current();
+      },
+      { root: null, rootMargin: "280px 0px", threshold: 0 },
+    );
+    ob.observe(el);
+    return () => ob.disconnect();
+  }, [hasMoreFromApi, products.length, categorySlug, sortBy]);
 
-    fetchData();
-  }, []);
+  const isPageLoading = isLoading || isLoadingCategories;
 
-  const handleProductClick = (product: Product | BasePack) => {
-    navigate(`/product/${product.id}`, { state: { product } });
-  };
+  const seoDescription = useMemo(() => {
+    if (!categorySlug) {
+      return "Browse daily flower subscriptions and products from Genda Phool.";
+    }
+    const cat = categories.find((c) => c.slug === categorySlug);
+    return `Shop ${cat?.name || categoryName} — fresh flowers delivered daily.`;
+  }, [categorySlug, categories, categoryName]);
+
+  if (isPageLoading) {
+    return <ProductBrowseSkeleton />;
+  }
+
+  const seoTitle =
+    categoryName && categoryName !== "All Products"
+      ? `${categoryName} — Genda Phool Daily`
+      : "Products — Genda Phool Daily";
+
+  /** GP Daily accent (replaces gp-store #19411f) */
+  const chipActive = "bg-[#FAA222] text-gray-900";
+  const chipInactive = "bg-transparent text-[#222222]";
+  const sortSelectedRow = "bg-[#FAA222] text-gray-900";
 
   return (
-    <div className="min-h-screen bg-[#FFFBEB]">
-      <div className="max-w-[800px] mx-auto">
-        {/* Fixed Header */}
-        <div className="fixed top-0 left-0 right-0 z-50 bg-[#FFFBEB]">
-          <div className="max-w-[800px] mx-auto">
-            <div className="p-4 md:p-6 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <button onClick={() => navigate(-1)} className="hover:bg-gray-100 rounded-full p-2 transition-colors">
-                  <IoArrowBack className="text-xl md:text-2xl" />
-                </button>
-                <h1 className="text-xl md:text-2xl font-medium">Subscription Packs</h1>
-              </div>
-              <div className="flex items-center gap-4">
-                <img 
-                  src={searchImage} 
-                  alt="search" 
-                  className="w-6 h-6 md:w-6 md:h-6" 
-                  onClick={() => navigate('/search')}
-                />
-                <img 
-                  src={walletImage} 
-                  alt="Wallet" 
-                  className="w-10 h-10 md:w-10 md:h-10" 
-                  onClick={() => navigate('/wallet')}
-                />
-                <img 
-                  src={profileImage} 
-                  alt="Profile" 
-                  className="w-6 h-6 md:w-8 md:h-8" 
-                  onClick={() => navigate('/account')}
-                />
-              </div>
-            </div>
+    <div className="min-h-screen bg-[#f8f6f1]">
+      <SEO
+        title={seoTitle}
+        description={seoDescription}
+        canonical={`https://customerapp.mygendaphool.com/gp-daily/Products${
+          categorySlug ? `?category=${encodeURIComponent(categorySlug)}` : ""
+        }`}
+      />
+      <div className="mx-auto min-h-screen w-full min-w-0 max-w-[min(800px,100vw)] overflow-x-hidden bg-[#f8f6f1] pb-nav-bottom">
+        <div className="sticky top-0 z-20 bg-[#f8f6f1]">
+          <div className="px-4 pt-6 pb-3">
+            <UniformPageHeader
+              title="Products"
+              onBack={() => navigate(-1)}
+              className="mb-3"
+              padXClassName="px-0"
+              padYClassName="py-0"
+            />
 
-            {/* Tabs */}
-            <div className="bg-[#FFFBEB] px-4 pt-4 pb-2">
-              <div className="flex bg-gray-100 rounded-full p-1 shadow-sm">
+            <SearchBar
+              mode="product"
+              storeId={storeService.getStoreIdForProducts() ?? undefined}
+              productBasePath="/gp-daily"
+              value={searchQuery}
+              onChange={setSearchQuery}
+            />
+          </div>
+
+          <div className="px-4 pb-3 relative">
+            <HorizontalScrollSection trackClassName="flex gap-2.5 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => handleCategoryClick(null)}
+                className={`touch-target-compact inline-flex flex-shrink-0 items-center rounded-lg px-3.5 py-2 text-xs leading-snug font-medium transition-colors ${
+                  !categorySlug ? chipActive : chipInactive
+                }`}
+              >
+                All
+              </button>
+              {categories.map((c) => (
                 <button
-                  onClick={() => setActiveTab('Puja Flowers')}
-                  className={`flex-1 py-2.5 md:py-3 text-center rounded-full transition-all duration-300 text-base md:text-lg ${
-                    activeTab === 'Puja Flowers'
-                      ? 'bg-white text-pink-600 shadow-sm'
-                      : 'text-gray-600'
+                  type="button"
+                  key={c.id}
+                  onClick={() => handleCategoryClick(c.slug)}
+                  className={`touch-target-compact inline-flex flex-shrink-0 items-center rounded-lg px-3.5 py-2 text-xs leading-snug font-medium transition-colors whitespace-nowrap ${
+                    categorySlug === c.slug ? chipActive : chipInactive
                   }`}
                 >
-                  Puja Flowers
+                  {c.name}
                 </button>
-                <button
-                  onClick={() => setActiveTab('Exotic Flowers')}
-                  className={`flex-1 py-2.5 md:py-3 text-center rounded-full transition-all duration-300 text-base md:text-lg ${
-                    activeTab === 'Exotic Flowers'
-                      ? 'bg-white text-pink-600 shadow-sm'
-                      : 'text-gray-600'
-                  }`}
+              ))}
+            </HorizontalScrollSection>
+
+            <div className="mt-2.5 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsSortDropdownOpen(!isSortDropdownOpen)}
+                className="touch-target-compact inline-flex items-center gap-1.5 rounded-lg border border-[#D8D3CD] bg-[#f8f6f1] px-3.5 py-2 text-xs leading-snug font-medium text-gray-700 shadow-[0_1px_0_rgba(0,0,0,0.03)] transition-colors hover:bg-[#f1eee7]"
+              >
+                <IoSwapVerticalOutline className="h-4 w-4 shrink-0" />
+                <span>Sort</span>
+              </button>
+              {/* Filter button — not wired */}
+              {/*
+              <button
+                type="button"
+                className="touch-target-compact inline-flex items-center gap-1.5 rounded-lg border border-[#D8D3CD] bg-[#f8f6f1] px-3.5 py-2 text-xs leading-snug font-medium text-gray-700 shadow-[0_1px_0_rgba(0,0,0,0.03)] transition-colors hover:bg-[#f1eee7]"
+              >
+                <svg
+                  className="h-4 w-4 shrink-0"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                  aria-hidden
                 >
-                  Exotic Flowers
-                </button>
-              </div>
+                  <g clipPath="url(#clip0_daily_filter)">
+                    <path
+                      d="M13.9997 2.66699H9.33301"
+                      stroke="currentColor"
+                      strokeWidth="1.33333"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M6.66667 2.66699H2"
+                      stroke="currentColor"
+                      strokeWidth="1.33333"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M14 8H8"
+                      stroke="currentColor"
+                      strokeWidth="1.33333"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M5.33333 8H2"
+                      stroke="currentColor"
+                      strokeWidth="1.33333"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M14.0003 13.333H10.667"
+                      stroke="currentColor"
+                      strokeWidth="1.33333"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M8 13.333H2"
+                      stroke="currentColor"
+                      strokeWidth="1.33333"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M9.33301 1.33301V3.99967"
+                      stroke="currentColor"
+                      strokeWidth="1.33333"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M5.33301 6.66699V9.33366"
+                      stroke="currentColor"
+                      strokeWidth="1.33333"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M10.667 12V14.6667"
+                      stroke="currentColor"
+                      strokeWidth="1.33333"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                  <defs>
+                    <clipPath id="clip0_daily_filter">
+                      <rect width="16" height="16" fill="white" />
+                    </clipPath>
+                  </defs>
+                </svg>
+                <span>Filter</span>
+              </button>
+              */}
             </div>
 
-            {/* Filter Section */}
-            <div className="px-4 pb-4 bg-[#FFFBEB] ">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-semibold">Puja Flower Packs</h2>
-                <div className="relative">
-                  <select
-                    value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value)}
-                    className="appearance-none bg-white border border-gray-200 rounded-full px-4 py-2 pr-8 text-sm font-medium text-gray-600 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#F15A22] focus:border-transparent"
-                  >
-                    <option value="Price">Sort by Price</option>
-                    <option value="Popularity">Sort by Popularity</option>
-                    <option value="New">Sort by New</option>
-                    <option value="Special">Sort by Special</option>
-                  </select>
-                  <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-700">
-                    <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-                      <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
-                    </svg>
-                  </div>
+            {isSortDropdownOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setIsSortDropdownOpen(false)} />
+                <div className="absolute left-4 right-4 mt-2 bg-white border border-gray-200 rounded-xl shadow-lg z-50 overflow-hidden">
+                  {[
+                    { value: "Price", label: "Sort by Price" },
+                    { value: "New", label: "Sort by New" },
+                    // { value: "Popularity", label: "Sort by Popularity" },
+                    // { value: "Special", label: "Sort by Special" },
+                  ].map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => {
+                        setSortBy(option.value);
+                        setIsSortDropdownOpen(false);
+                      }}
+                      className={`w-full px-4 py-3 text-left hover:bg-gray-50 transition-colors flex items-center gap-3 ${
+                        sortBy === option.value ? sortSelectedRow : "text-gray-700 hover:text-gray-900"
+                      }`}
+                    >
+                      <span className="text-sm font-medium">{option.label}</span>
+                      {sortBy === option.value && (
+                        <svg className="w-4 h-4 ml-auto" fill="currentColor" viewBox="0 0 20 20">
+                          <path
+                            fillRule="evenodd"
+                            d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
+                            clipRule="evenodd"
+                          />
+                        </svg>
+                      )}
+                    </button>
+                  ))}
                 </div>
-              </div>
-            </div>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Spacer to offset the fixed header */}
-        <div className="h-[300px]"></div>
-
-        {/* Content */}
-        <div className="px-4">
-          {isLoading ? (
-            <div className="flex justify-center items-center h-40">
-              <Spinner size={400} />
+        {/* <div className="px-4 py-3">
+          <div className="bg-white py-2 rounded-2xl border border-gray-100 shadow-sm mb-4">
+            <div className="flex items-center gap-2 text-sm text-gray-700 px-4">
+              <img src={scooterIcon} alt="" className="w-5 h-5" />
+              <span>Free Delivery — 5–25 min slots in Vadodara</span>
             </div>
-          ) : error ? (
-            <div className="text-red-500 text-center py-4 text-base md:text-lg">{error}</div>
+          </div>
+        </div> */}
+
+        <div className="px-4 py-5">
+          {error ? (
+            <div className="text-red-500 text-center py-4 text-base">{error}</div>
           ) : (
             <>
-              {activeTab === 'Puja Flowers' && (
-                <div className="space-y-6 md:space-y-8">
-                  {/* Combo Puja Packs */}
-                  <div className="mb-8 md:mb-12">
-                    <div className="flex justify-between items-center mb-4 md:mb-6">
-                      <h2 className="text-xl md:text-2xl font-semibold text-gray-800">Combo Puja Packs</h2>
-                    </div>
-                    <div className="flex overflow-x-auto gap-4 no-scrollbar pb-4">
-                      {sortProducts(basePacks, sortBy).map(pack => (
-                        <div
-                          key={pack.id}
-                          className="flex-shrink-0 w-[160px] md:w-[180px] h-[280px] md:h-[300px] bg-white rounded-3xl shadow-sm overflow-hidden cursor-pointer hover:shadow-md transition-shadow"
-                          onClick={() => handleProductClick(pack)}
-                        >
-                          <div className="p-3">
-                            <div className="bg-[#FFFBEB] rounded-2xl overflow-hidden aspect-square">
-                              <img 
-                                src={pack.imageUrl || 'https://via.placeholder.com/160'} 
-                                alt={pack.name}
-                                className="w-full h-full object-cover"
-                              />
-                            </div>
-                            <div className="pt-3 pb-2 px-1 space-y-2">
-                              <h3 className="text-[16px] font-semibold text-gray-900 truncate">{pack.name}</h3>
-                              <p className="text-[14px] text-gray-500 truncate">Basepack</p>
-                              <p className="text-pink-600 text-[16px] font-bold">₹{getItemPrice(pack)}/Day</p>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleProductClick(pack);
-                                }}
-                                className="text-green-600 text-[16px] mb-3 font-medium block hover:text-green-700"
-                              >
-                                View
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+              <h1 className="text-[clamp(1.125rem,4vw,1.5rem)] font-bold text-gray-900 mb-4 leading-tight [overflow-wrap:anywhere]">
+                {categoryName}
+              </h1>
 
-                  {/* Flowers Section */}
-                  <div className="mb-8 md:mb-12">
-                    <div className="flex justify-between items-center mb-4 md:mb-6">
-                      <h2 className="text-xl md:text-2xl font-semibold text-gray-800">Flowers</h2>
-                    </div>
-                    <div className="flex overflow-x-auto gap-4 no-scrollbar pb-4">
-                      {sortProducts(products.filter(item => item.type === 'FLOWERS'), sortBy).map(item => (
-                        <div
-                          key={item.id}
-                          className="flex-shrink-0 w-[160px] md:w-[180px] h-[280px] md:h-[300px] bg-white rounded-3xl shadow-sm overflow-hidden cursor-pointer hover:shadow-md transition-shadow"
-                          onClick={() => handleProductClick(item)}
-                        >
-                          <div className="p-3">
-                            <div className="bg-[#FFFBEB] rounded-2xl overflow-hidden aspect-square">
-                              <img 
-                                src={item.imageUrl || 'https://via.placeholder.com/160'} 
-                                alt={item.name}
-                                className="w-full h-full object-cover"
-                              />
-                            </div>
-                            <div className="pt-3 pb-2 px-1 space-y-2">
-                              <h3 className="text-[16px] font-semibold text-gray-900 truncate">{item.name}</h3>
-                              <p className="text-[14px] text-gray-500 truncate">{item.description}</p>
-                              <p className="text-pink-600 text-[16px] font-bold">₹{getItemPrice(item)}/Day</p>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleProductClick(item);
-                                }}
-                                className="text-green-600 text-[16px] mb-3 font-medium block hover:text-green-700"
-                              >
-                                View
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Fresh Leaves */}
-                  <div className="mb-8 md:mb-12">
-                    <div className="flex justify-between items-center mb-4 md:mb-6">
-                      <h2 className="text-xl md:text-2xl font-semibold text-gray-800">Fresh Leaves</h2>
-                    </div>
-                    <div className="flex overflow-x-auto gap-4 no-scrollbar pb-4">
-                      {sortProducts(products.filter(item => item.type === 'LEAVES'), sortBy).map(item => (
-                        <div
-                          key={item.id}
-                          className="flex-shrink-0 w-[160px] md:w-[180px] h-[280px] md:h-[300px] bg-white rounded-3xl shadow-sm overflow-hidden cursor-pointer hover:shadow-md transition-shadow"
-                          onClick={() => handleProductClick(item)}
-                        >
-                          <div className="p-3">
-                            <div className="bg-[#FFFBEB] rounded-2xl overflow-hidden aspect-square">
-                              <img 
-                                src={item.imageUrl || 'https://via.placeholder.com/160'} 
-                                alt={item.name}
-                                className="w-full h-full object-cover"
-                              />
-                            </div>
-                            <div className="pt-3 pb-2 px-1 space-y-2">
-                              <h3 className="text-[16px] font-semibold text-gray-900 truncate">{item.name}</h3>
-                              <p className="text-[14px] text-gray-500 truncate">{item.description}</p>
-                              <p className="text-pink-600 text-[16px] font-bold">₹{getItemPrice(item)}/Day</p>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleProductClick(item);
-                                }}
-                                className="text-green-600 text-[16px] mb-3 font-medium block hover:text-green-700"
-                              >
-                                View
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Garlands */}
-                  <div className="mb-8 md:mb-12">
-                    <div className="flex justify-between items-center mb-4 md:mb-6">
-                      <h2 className="text-xl md:text-2xl font-semibold text-gray-800">Garlands</h2>
-                    </div>
-                    <div className="flex overflow-x-auto gap-4 no-scrollbar pb-4">
-                      {sortProducts(products.filter(item => item.type === 'GARLAND'), sortBy).map(item => (
-                        <div
-                          key={item.id}
-                          className="flex-shrink-0 w-[160px] md:w-[180px] h-[280px] md:h-[300px] bg-white rounded-3xl shadow-sm overflow-hidden cursor-pointer hover:shadow-md transition-shadow"
-                          onClick={() => handleProductClick(item)}
-                        >
-                          <div className="p-3">
-                            <div className="bg-[#FFFBEB] rounded-2xl overflow-hidden aspect-square">
-                              <img 
-                                src={item.imageUrl || 'https://via.placeholder.com/160'} 
-                                alt={item.name}
-                                className="w-full h-full object-cover"
-                              />
-                            </div>
-                            <div className="pt-3 pb-2 px-1 space-y-2">
-                              <h3 className="text-[16px] font-semibold text-gray-900 truncate">{item.name}</h3>
-                              <p className="text-[14px] text-gray-500 truncate">{item.description}</p>
-                              <p className="text-pink-600 text-[16px] font-bold">₹{getItemPrice(item)}/Day</p>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleProductClick(item);
-                                }}
-                                className="text-green-600 text-[16px] mb-3 font-medium block hover:text-green-700"
-                              >
-                                View
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+              {visibleProducts.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  <p>No products found in this category.</p>
                 </div>
-              )}
-
-              {/* Exotic Flowers - Shows all products */}
-              {activeTab === 'Exotic Flowers' && (
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                  {sortProducts([...products, ...basePacks], sortBy).map(item => (
-                    <div
-                      key={item.id}
-                      className="w-[160px] md:w-[180px] h-[280px] md:h-[300px] bg-white rounded-3xl shadow-sm overflow-hidden cursor-pointer hover:shadow-md transition-shadow"
-                      onClick={() => handleProductClick(item)}
-                    >
-                      <div className="p-3">
-                        <div className="bg-[#FFFBEB] rounded-2xl overflow-hidden aspect-square">
-                          <img 
-                            src={item.imageUrl || 'https://via.placeholder.com/160'} 
-                            alt={item.name}
+              ) : (
+                <div className="gp-store-grid-2 mb-6">
+                  {visibleProducts.map((item) => {
+                    const row = item as Record<string, unknown>;
+                    const key = row.id ?? row.slug ?? String(row.name);
+                    const eff = getDiscoveryEffectivePrice(item);
+                    const labels = (Array.isArray(row.labels) && row.labels.length > 0
+                      ? row.labels
+                      : null) as { name?: string; slug?: string }[] | null;
+                    const shortDesc =
+                      typeof row.short_description === "string"
+                        ? row.short_description
+                        : typeof row.description === "string"
+                          ? row.description
+                          : "";
+                    return (
+                      <div
+                        key={String(key)}
+                        className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl bg-white shadow-sm transition-shadow hover:shadow-md cursor-pointer"
+                        onClick={() => handleProductClick(item)}
+                      >
+                        <div className="aspect-square bg-white overflow-hidden relative">
+                          <ProductImageTag
+                            labels={labels ?? undefined}
+                            variant={
+                              availabilityChannel === "daily" ? "daily" : "store"
+                            }
+                          />
+                          <img
+                            src={resolveProductImageUrl(row)}
+                            alt={String(row.name ?? "Product")}
+                            loading="lazy"
                             className="w-full h-full object-cover"
+                            onError={(e) => {
+                              const img = e.target as HTMLImageElement;
+                              const currentSrc = img.src;
+                              const apiUrl = getApiUrl();
+                              const baseUrl = apiUrl.replace("/api/v1", "");
+                              const pi = row.primary_image;
+                              if (typeof pi === "string" && pi.startsWith("src/")) {
+                                const cleanPath = pi.replace("src/", "");
+                                if (currentSrc.includes("/media/")) {
+                                  img.src = `${baseUrl}/${cleanPath}`;
+                                } else {
+                                  img.src = `${baseUrl}/media/${pi}`;
+                                }
+                                return;
+                              }
+                              img.src = "/placeholder.svg";
+                            }}
                           />
                         </div>
-                        <div className="pt-1 pb-2 px-1 space-y-2">
-                          <h3 className="text-[16px] font-semibold text-gray-900 truncate">{item.name}</h3>
-                          <p className="text-[14px] text-gray-500 truncate">{'type' in item ? item.type : 'Basepack'}</p>
-                          <p className="text-pink-600 text-[16px] font-bold">₹{getItemPrice(item)}/Day</p>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleProductClick(item);
-                            }}
-                            className="text-white bg-[#F97316] text-sm rounded-full mb-3 p-1 px-4 py-2 text-[10px]"
-                          >
-                            Subscribe
-                          </button>
+                        <div className="flex min-h-0 flex-1 flex-col p-3">
+                          <div className="mb-1 flex min-h-[1.375rem] items-start justify-between gap-1.5">
+                            <h3 className="min-w-0 flex-1 truncate pr-1 text-sm font-semibold text-gray-900">
+                              {formatProductTitleCase(String(row.name ?? ""))}
+                            </h3>
+                            <span className="shrink-0 rounded-md bg-[#FAA222] px-2 py-0.5 text-[10px] font-semibold leading-tight text-gray-900">
+                              Daily
+                            </span>
+                          </div>
+                          <div className="mb-1 min-h-[1.25rem] shrink-0">
+                            {shortDesc ? (
+                              <p className="truncate text-xs text-gray-500">
+                                {formatProductTitleCase(shortDesc)}
+                              </p>
+                            ) : (
+                              <p className="truncate text-xs text-gray-500">Mixed flowers daily</p>
+                            )}
+                          </div>
+                          <div className="mt-auto flex items-center justify-between gap-2">
+                            <p className="text-base font-bold text-gray-900">
+                              <span>
+                                ₹{Math.round(eff)}
+                              </span>
+                              {showStrikeBaseOnDiscoveryCard(item) && (
+                                <span className="ml-1 text-gray-500 font-medium line-through">
+                                  ₹{getDiscoveryBasePrice(item)}
+                                </span>
+                              )}
+                            </p>
+                            <FaChevronRight className="flex-shrink-0 text-sm text-gray-400" />
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
+
+              {hasMoreFromApi && (
+                <div
+                  ref={loadMoreSentinelRef}
+                  className="flex min-h-[40px] justify-center py-2"
+                  aria-hidden
+                />
+              )}
+              {loadingMoreProducts ? (
+                <p className="mb-4 text-center text-sm text-gray-500">Loading more…</p>
+              ) : null}
             </>
           )}
         </div>
@@ -401,4 +636,4 @@ const ProductPage: React.FC = () => {
   );
 };
 
-export default ProductPage;
+export default ProductBrowsePage;
