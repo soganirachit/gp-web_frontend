@@ -1,0 +1,50 @@
+name: Deploy
+
+# Fires on a merge to master. CI must pass first — `needs` cannot reach
+# across workflows, so the gate is repeated here rather than assumed.
+#
+# The SSH key this uses is NOT the repo's deploy key (that one lets the
+# server pull from GitHub, the opposite direction). It is a separate keypair
+# whose public half is pinned in gp-deploy's authorized_keys to a forced
+# command, so it can run the deploy and nothing else.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: verify before deploying
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      # build here is generate-app-links && tsc && vite build,
+      # so type checking is already included.
+      - run: npm run build
+
+  deploy:
+    name: deploy to production
+    needs: gate
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Trigger deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          # The server's authorized_keys pins this key to deploy-trigger.sh,
+          # so this string is passed to it as SSH_ORIGINAL_COMMAND rather
+          # than executed. It names which app to deploy.
+          script: gp-web_frontend
+          command_timeout: 15m
