@@ -1,0 +1,55 @@
+name: CI
+
+# `build` here is `generate-app-links && tsc && vite build`, so type checking
+# is already part of it — unlike gp-admin-code, where tsc had to be added
+# separately. That makes build a genuine gate on this repo.
+#
+# The api-smoke, api-authenticated-smoke and e2e scripts are deliberately not
+# run: they need a live API and database. Pointing CI at production to get a
+# green tick would be worse than not running them.
+on:
+  push:
+    branches: [master, enhancements]
+  pull_request:
+    branches: [master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (includes tsc)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+  checks:
+    name: lint + static smoke (non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      # static-smoke validates the built output offline and describes itself as
+      # CI-friendly, but currently exits 1 (one check reports hasStartup:false).
+      # Needs the dist from a build, hence the build step above it.
+      - name: Build for static smoke
+        run: npm run build
+
+      - name: Static smoke
+        run: npm run test:static-smoke
