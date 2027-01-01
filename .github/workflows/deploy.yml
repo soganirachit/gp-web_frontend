@@ -27,6 +27,15 @@ jobs:
           node-version: '20'
           cache: npm
       - run: npm ci
+      # .env is gitignored, and vite inlines VITE_* at build time. The admin
+      # and delivery configs hard-fail a build when VITE_API_BASE_URL is not
+      # an absolute URL (deliberately — it stops a bundle shipping with API
+      # calls pointed at its own origin). CI has no .env, so seed one from the
+      # tracked example: enough to prove the app compiles, and it points at
+      # nothing real.
+      - name: Seed .env from .env.example
+        run: cp .env.example .env
+
       # build here is generate-app-links && tsc && vite build,
       # so type checking is already included.
       - run: npm run build
